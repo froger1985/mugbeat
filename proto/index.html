@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#15161a">
+<title>Mugbeat 音だけ版</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- 最初の画面：タップしないと音が出ないので -->
+<div id="start" class="overlay">
+  <div class="start-title">Mugbeat</div>
+  <div class="start-sub">音だけ版</div>
+  <button id="startBtn" class="start-btn">タップしてはじめる</button>
+  <p class="start-note">音が出ないときは、iPhoneのマナーモードを切ってね</p>
+</div>
+
+<main id="app">
+  <!-- 全体操作 -->
+  <header class="top">
+    <button id="play" class="chip play" aria-label="再生">▶</button>
+    <div class="chip scrub" id="tempo" data-label="はやさ"></div>
+    <div class="chip scrub" id="swing" data-label="はね"></div>
+    <div class="chip scrub" id="quant" data-label="寄せ"></div>
+    <button id="metro" class="chip toggle on" aria-label="メトロノーム">♩</button>
+    <button id="undo" class="chip" aria-label="取り消し">↶</button>
+    <button id="pocketBtn" class="chip" aria-label="ポケット"><svg viewBox="0 0 24 24"><path d="M4 7h16l-1.5 12a2 2 0 0 1-2 1.8h-9a2 2 0 0 1-2-1.8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8 7V5.5a4 4 0 0 1 8 0V7" fill="none" stroke="currentColor" stroke-width="2"/></svg><span id="pocketCount">0</span></button>
+  </header>
+
+  <!-- パート一覧（見るだけのマス目つき） -->
+  <section class="parts" id="parts">
+    <div class="playhead" id="playhead"></div>
+  </section>
+
+  <!-- 選択中パートの縦スライダー4本 ＋ 全体にかかる、なぞるパッド -->
+  <section class="tweak">
+    <div class="sliders" id="sliders"></div>
+    <div class="xy" id="xy">
+      <div class="xy-label xy-top">ひびき</div>
+      <div class="xy-label xy-left">こもり</div>
+      <div class="xy-dot" id="xyDot"></div>
+      <div class="xy-name">ぜんぶ</div>
+    </div>
+  </section>
+
+  <!-- 音をとる（マイク）／たたいて入れる（リズムの記録）：名前・アイコン・色を完全に分ける -->
+  <section class="modes">
+    <button id="rec" class="mode rec">
+      <svg viewBox="0 0 24 24" class="ico"><rect x="8.5" y="2.5" width="7" height="12" rx="3.5" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3.5M8.5 21.5h7" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>
+      <span>音をとる</span>
+    </button>
+    <button id="tap" class="mode tap">
+      <svg viewBox="0 0 24 24" class="ico"><ellipse cx="12" cy="8" rx="9" ry="3.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 8v8c0 1.9 4 3.5 9 3.5s9-1.6 9-3.5V8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15 2l4 4M9 2 5 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <span>たたいて入れる</span>
+    </button>
+  </section>
+
+  <!-- 押している間だけ技 -->
+  <section class="tricks">
+    <button class="trick" data-trick="break">ブレイク</button>
+    <button class="trick" data-trick="renda">れんだ</button>
+    <button class="trick" data-trick="tape">テープ</button>
+  </section>
+
+  <!-- パッド -->
+  <section class="pads" id="pads"></section>
+
+  <div class="toast" id="toast"></div>
+</main>
+
+<!-- ポケット（録った音のカード） -->
+<div id="pocket" class="overlay sheet hidden">
+  <div class="sheet-head">
+    <div class="sheet-title">ポケット</div>
+    <button id="pocketClose" class="chip">とじる</button>
+  </div>
+  <p class="sheet-note">タップで試し聞き。「パートへ」でパッドに入れる。録った音はこのiPhoneの中だけに保存されます。</p>
+  <div id="cards" class="cards"></div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

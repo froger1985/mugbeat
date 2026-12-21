@@ -1,0 +1,855 @@
+// Mugbeat 音だけ版
+// 録る・重ねる・いじる を、色の四角だけの画面で動かす。
+(() => {
+'use strict';
+
+// ===================== 設定 =====================
+const STEPS = 32;                 // 2小節 × 16分音符
+const MAX_PARTS = 6;
+const MAX_REC_SEC = 4;
+const LOOKAHEAD = 0.12;           // 先回りして鳴らす秒数
+const TAPE_SEC = 1.5;             // テープ：止まるまでの秒数
+
+const INSTRUMENTS = {
+  kick:   { name: 'キック',   color: '#ff9f43', target: 55,  komori: 0.55 },
+  bass:   { name: 'ベース',   color: '#a970ff', target: 110, komori: 0.35 },
+  melody: { name: 'メロディ', color: '#2fc6b5', target: 523, komori: 0 },
+  rhythm: { name: 'リズム',   color: '#ff7eb6', target: null, komori: 0 },
+};
+const INST_ORDER = ['kick', 'bass', 'melody', 'rhythm'];
+
+const SLIDERS = [
+  { key: 'semi',  label: 'たかさ', min: -24, max: 12, step: 1, fmt: v => (v > 0 ? '+' : '') + v },
+  { key: 'komori', label: 'こもり', min: 0, max: 1, step: 0.01, fmt: v => Math.round(v * 100) },
+  { key: 'hibiki', label: 'ひびき', min: 0, max: 1, step: 0.01, fmt: v => Math.round(v * 100) },
+  { key: 'nagasa', label: 'ながさ', min: 0.1, max: 1, step: 0.01, fmt: v => Math.round(v * 100) + '%' },
+];
+
+// ===================== 状態 =====================
+const state = {
+  tempo: 90,
+  swing: 0.2,
+  quant: 0.75,
+  metro: true,
+  playing: false,
+  tapMode: false,
+  selected: null,       // part id
+};
+let parts = [];          // 表示順のパート
+const partById = new Map();
+const cards = new Map(); // id -> { id, name, inst, freq, buffer, created }
+let cardCounter = 0, partCounter = 0;
+const undoStack = [];
+
+// ===================== 便利 =====================
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+let toastTimer = null;
+function toast(msg, ms = 1800) {
+  const t = $('toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), ms);
+}
+
+// ===================== 音の土台 =====================
+let ctx, mixBus, globalFilter, master, limiter, reverb, reverbIn, globalSend, metroBus, loopDuck;
+
+function setupAudio() {
+  ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+
+  // 録音中はループ全体を0にする
+  loopDuck = ctx.createGain();
+  // 全パートの合流 → 全体のこもり（なぞるパッド）→ 全体音量 → リミッター
+  mixBus = ctx.createGain();
+  globalFilter = ctx.createBiquadFilter();
+  globalFilter.type = 'lowpass'; globalFilter.frequency.value = 20000; globalFilter.Q.value = 0.9;
+  master = ctx.createGain(); master.gain.value = 0.7;
+  limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.value = -3; limiter.knee.value = 0; limiter.ratio.value = 20;
+  limiter.attack.value = 0.002; limiter.release.value = 0.12;
+
+  // ひびき：リバーブは1台だけ共有（処理を軽くするため）
+  reverbIn = ctx.createGain();
+  reverb = ctx.createConvolver();
+  reverb.buffer = makeImpulse(2.2);
+  const reverbOut = ctx.createGain(); reverbOut.gain.value = 0.9;
+  globalSend = ctx.createGain(); globalSend.gain.value = 0;    // なぞるパッドの縦
+  metroBus = ctx.createGain(); metroBus.gain.value = 0.5;
+
+  mixBus.connect(globalFilter);
+  mixBus.connect(globalSend).connect(reverbIn);
+  reverbIn.connect(reverb).connect(reverbOut).connect(globalFilter);
+  globalFilter.connect(loopDuck);
+  metroBus.connect(loopDuck);
+  loopDuck.connect(master).connect(limiter).connect(ctx.destination);
+}
+
+function makeImpulse(sec) {
+  const len = Math.floor(ctx.sampleRate * sec);
+  const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2);
+  }
+  return buf;
+}
+
+function setSessionType(type) {
+  try { if (navigator.audioSession) navigator.audioSession.type = type; } catch (e) {}
+}
+async function resumeAudio() {
+  if (ctx && ctx.state !== 'running') { try { await ctx.resume(); } catch (e) {} }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) resumeAudio(); });
+window.addEventListener('pageshow', resumeAudio);
+document.addEventListener('touchend', resumeAudio, { passive: true });
+
+// 鳴らしてから聞こえるまでの遅れ（叩いた位置の補正に使う）
+const outLatency = () => (ctx.outputLatency || 0) + (ctx.baseLatency || 0);
+
+// ===================== パート =====================
+function komoriToFreq(k) { return 18000 * Math.pow(150 / 18000, k); }  // 0→18kHz, 1→150Hz
+
+function createPart(cardId, opts = {}) {
+  const card = cards.get(cardId);
+  const inst = opts.inst || card.inst;
+  const p = {
+    id: opts.id || ('p' + (++partCounter)),
+    cardId, inst,
+    semi: opts.semi != null ? opts.semi : initialSemi(inst, card.freq),
+    komori: opts.komori != null ? opts.komori : INSTRUMENTS[inst].komori,
+    hibiki: opts.hibiki != null ? opts.hibiki : 0.15,
+    nagasa: opts.nagasa != null ? opts.nagasa : 1,
+    events: opts.events ? opts.events.map(e => ({ ...e })) : [],
+  };
+  // 音の通り道：フィルター → ブレイク用の消音 → 乾いた音／ひびき
+  p.filter = ctx.createBiquadFilter(); p.filter.type = 'lowpass'; p.filter.Q.value = 0.8;
+  p.filter.frequency.value = komoriToFreq(p.komori);
+  p.mute = ctx.createGain();
+  p.send = ctx.createGain(); p.send.gain.value = p.hibiki;
+  p.filter.connect(p.mute);
+  p.mute.connect(mixBus);
+  p.mute.connect(p.send).connect(reverbIn);
+  partById.set(p.id, p);
+  return p;
+}
+
+function initialSemi(inst, freq) {
+  const t = INSTRUMENTS[inst].target;
+  if (!t || !freq) return 0;
+  const lowMax = (inst === 'kick' || inst === 'bass') ? 0 : 12;   // キック・ベースは上げない
+  return clamp(Math.round(12 * Math.log2(t / freq)), -24, lowMax);
+}
+
+function applyParams(p, smooth = true) {
+  const now = ctx.currentTime;
+  const set = (param, v) => smooth ? param.setTargetAtTime(v, now, 0.03) : param.setValueAtTime(v, now);
+  set(p.filter.frequency, komoriToFreq(p.komori));
+  set(p.send.gain, p.hibiki);
+  // 鳴っている途中の音にも、たかさを反映
+  const rate = Math.pow(2, p.semi / 12);
+  for (const v of voices) if (v.part === p) v.src.playbackRate.setTargetAtTime(rate * tapeFactorAt(now), now, 0.015);
+}
+
+// ===================== 鳴らす =====================
+const voices = new Set();   // 鳴っている音 { src, part, base }
+let lastPlayed = null;
+
+function playPart(p, when, opts = {}) {
+  const card = cards.get(p.cardId);
+  if (!card) return;
+  const base = Math.pow(2, p.semi / 12);
+  const rate = base * (opts.rateMul || 1);
+  const src = ctx.createBufferSource();
+  src.buffer = card.buffer;
+  src.playbackRate.value = rate;
+  const env = ctx.createGain();
+  const full = card.buffer.duration / rate;
+  const len = Math.max(0.03, full * p.nagasa);
+  env.gain.setValueAtTime(1, when);
+  if (p.nagasa < 0.999) {
+    env.gain.setValueAtTime(1, when + len - 0.015);
+    env.gain.linearRampToValueAtTime(0, when + len);
+  }
+  src.connect(env).connect(p.filter);
+  src.start(when);
+  src.stop(when + Math.min(full, len) + 0.02);
+  const v = { src, part: p, base };
+  voices.add(v);
+  src.onended = () => { voices.delete(v); try { env.disconnect(); } catch (e) {} };
+  lastPlayed = p;
+  visual(when, () => flashPad(p.id));
+}
+
+function click(when, accent) {
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.frequency.value = accent ? 1600 : 1000;
+  g.gain.setValueAtTime(0.0001, when);
+  g.gain.exponentialRampToValueAtTime(accent ? 0.4 : 0.25, when + 0.002);
+  g.gain.exponentialRampToValueAtTime(0.0001, when + 0.04);
+  o.connect(g).connect(metroBus);
+  o.start(when); o.stop(when + 0.05);
+}
+
+// ===================== ループ（音の時計で先回り） =====================
+let nextTime = 0, step = 0, timer = null;
+const timeline = [];        // { t, step, dur } 位置計算用
+const stepDur = () => 60 / state.tempo / 4;
+
+// 技の状態
+const tricks = { break: false, breakRelease: false, renda: false, rendaPart: null, tape: false, tapeStart: 0, tapeStopped: false };
+
+function tapeFactorAt(t) {
+  if (!tricks.tape) return 1;
+  return clamp(1 - (t - tricks.tapeStart) / TAPE_SEC, 0, 1);
+}
+
+function scheduler() {
+  const horizon = ctx.currentTime + LOOKAHEAD;
+  while (nextTime < horizon) {
+    const f = tapeFactorAt(nextTime);
+    if (f < 0.06) { tricks.tapeStopped = true; break; }
+    const dur = stepDur() / f;
+    const t0 = nextTime;
+
+    timeline.push({ t: t0, step, dur });
+    if (timeline.length > 96) timeline.shift();
+
+    // ブレイクを離したら、次の拍の頭で戻す
+    if (tricks.breakRelease && step % 4 === 0) {
+      for (const p of parts) p.mute.gain.setValueAtTime(1, t0);
+      tricks.breakRelease = false;
+    }
+
+    // 記録された音
+    for (const p of parts) {
+      for (const e of p.events) {
+        if (e.pos < step || e.pos >= step + 1) continue;
+        let t = t0 + (e.pos - step) * dur;
+        if (Math.round(e.pos) % 2 === 1) t += state.swing * dur * 0.33;   // はね
+        if (e.skipAt != null) {                                            // 叩いた直後の二重鳴りをふせぐ
+          const s = e.skipAt; e.skipAt = null;
+          if (Math.abs(t - s) < dur * 1.5) continue;
+        }
+        playPart(p, t, { rateMul: f });
+        const col = Math.round(e.pos) % STEPS, pid = p.id;
+        visual(t, () => flashDot(pid, col));
+      }
+    }
+
+    // れんだ：最後に鳴った音を細かく連打
+    if (tricks.renda && tricks.rendaPart && partById.has(tricks.rendaPart.id)) {
+      playPart(tricks.rendaPart, t0, { rateMul: f });
+      if (state.tempo <= 100) playPart(tricks.rendaPart, t0 + dur / 2, { rateMul: f });
+    }
+
+    // メトロノーム
+    if (state.metro && step % 4 === 0 && !tricks.tape) click(t0, step % 16 === 0);
+
+    nextTime += dur;
+    step = (step + 1) % STEPS;
+  }
+}
+
+function startLoop() {
+  if (state.playing) return;
+  state.playing = true;
+  step = 0; nextTime = ctx.currentTime + 0.06; timeline.length = 0;
+  timer = setInterval(scheduler, 25);
+  scheduler();
+  $('play').classList.add('on'); $('play').textContent = '■';
+}
+function stopLoop() {
+  state.playing = false; clearInterval(timer);
+  for (const v of voices) { try { v.src.stop(); } catch (e) {} }
+  $('playhead').style.display = 'none';
+  $('play').classList.remove('on'); $('play').textContent = '▶';
+}
+
+// 今、ループのどこを聞いているか（0〜32）
+function posAt(t) {
+  for (let i = timeline.length - 1; i >= 0; i--) {
+    const e = timeline[i];
+    if (e.t <= t) return (e.step + Math.min(1, (t - e.t) / e.dur)) % STEPS;
+  }
+  return null;
+}
+
+// ===================== 見た目の同期 =====================
+const visQueue = [];
+function visual(t, fn) { visQueue.push({ t, fn }); }
+function frame() {
+  if (ctx) {
+    const heard = ctx.currentTime - outLatency();
+    for (let i = visQueue.length - 1; i >= 0; i--) {
+      if (visQueue[i].t <= heard) { visQueue[i].fn(); visQueue.splice(i, 1); }
+    }
+    if (state.playing && !tricks.tapeStopped) drawPlayhead(posAt(heard));
+  }
+  requestAnimationFrame(frame);
+}
+
+function drawPlayhead(pos) {
+  const ph = $('playhead');
+  if (pos == null || !parts.length) { ph.style.display = 'none'; return; }
+  const dots = document.querySelector('.part .dots');
+  if (!dots) return;
+  const box = $('parts').getBoundingClientRect(), r = dots.getBoundingClientRect();
+  ph.style.display = 'block';
+  ph.style.left = (r.left - box.left + (pos / STEPS) * r.width) + 'px';
+}
+
+function flashPad(id) {
+  const el = document.querySelector(`.pad[data-id="${id}"]`);
+  if (!el) return;
+  el.classList.add('hit'); setTimeout(() => el.classList.remove('hit'), 90);
+}
+function flashDot(pid, col) {
+  const el = document.querySelector(`.part[data-id="${pid}"] .dots i:nth-child(${col + 1})`);
+  if (!el) return;
+  el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 110);
+}
+
+// ===================== 取り消し =====================
+function snapshot() {
+  return {
+    selected: state.selected,
+    parts: parts.map(p => ({ id: p.id, cardId: p.cardId, inst: p.inst, semi: p.semi, komori: p.komori, hibiki: p.hibiki, nagasa: p.nagasa, events: p.events.map(e => ({ pos: e.pos })) })),
+  };
+}
+function pushUndo() { undoStack.push(snapshot()); if (undoStack.length > 100) undoStack.shift(); }
+function undo() {
+  const s = undoStack.pop();
+  if (!s) { toast('もどせる手はありません'); return; }
+  const keep = new Set(s.parts.map(x => x.id));
+  for (const p of parts) if (!keep.has(p.id)) p.mute.gain.setTargetAtTime(0, ctx.currentTime, 0.01);
+  parts = s.parts.filter(x => cards.has(x.cardId)).map(x => {
+    let p = partById.get(x.id);
+    if (!p) p = createPart(x.cardId, x);
+    Object.assign(p, { cardId: x.cardId, inst: x.inst, semi: x.semi, komori: x.komori, hibiki: x.hibiki, nagasa: x.nagasa, events: x.events.map(e => ({ ...e })) });
+    p.mute.gain.cancelScheduledValues(ctx.currentTime);
+    p.mute.gain.setValueAtTime(tricks.break && p.inst !== 'kick' ? 0 : 1, ctx.currentTime);
+    applyParams(p);
+    return p;
+  });
+  state.selected = parts.some(p => p.id === s.selected) ? s.selected : (parts[0] && parts[0].id) || null;
+  renderAll();
+  toast('ひとつ もどしました', 900);
+}
+
+// ===================== 録る（音をとる） =====================
+let rec = null;
+
+async function startRec() {
+  if (rec || !ctx) return;
+  rec = { pending: true };
+  $('rec').classList.add('recording');
+  await resumeAudio();
+  // 録っている間はループの音を0にする（マイクに入らないように）
+  loopDuck.gain.setTargetAtTime(0, ctx.currentTime, 0.015);
+  for (const v of voices) { try { v.src.stop(); } catch (e) {} }
+  setSessionType('play-and-record');
+  let stream;
+  try {
+    // 雑音消し・エコー消し・自動音量はすべてオフ
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
+    });
+  } catch (e) {
+    toast('マイクが使えません（設定 → Safari → マイク）', 3000);
+    endRecUI(); rec = null; return;
+  }
+  if (!rec || !rec.pending) {
+    stream.getTracks().forEach(t => t.stop());
+    endRecUI(); rec = null;
+    toast('もう一度、押している間だけ録音します', 2200);
+    return;
+  }
+  const src = ctx.createMediaStreamSource(stream);
+  const proc = ctx.createScriptProcessor(2048, 1, 1);
+  const zero = ctx.createGain(); zero.gain.value = 0;
+  const chunks = []; let length = 0;
+  const maxLen = Math.floor(MAX_REC_SEC * ctx.sampleRate);
+  proc.onaudioprocess = e => {
+    const d = e.inputBuffer.getChannelData(0);
+    if (length < maxLen) { chunks.push(new Float32Array(d)); length += d.length; }
+    if (length >= maxLen) stopRec();
+  };
+  src.connect(proc); proc.connect(zero).connect(ctx.destination);
+  rec = { stream, src, proc, zero, chunks, len: () => length };
+}
+
+function endRecUI() {
+  $('rec').classList.remove('recording');
+  setSessionType('playback');
+  if (ctx) loopDuck.gain.setTargetAtTime(1, ctx.currentTime + 0.08, 0.03);
+}
+
+function stopRec() {
+  if (!rec) return;
+  if (rec.pending) { rec.pending = false; return; }
+  const r = rec; rec = null;
+  r.proc.onaudioprocess = null;
+  try { r.src.disconnect(); r.proc.disconnect(); r.zero.disconnect(); } catch (e) {}
+  r.stream.getTracks().forEach(t => t.stop());   // マイクを離す（音の出先が元に戻る）
+  endRecUI();
+  const total = r.len();
+  const all = new Float32Array(total);
+  let o = 0;
+  for (const c of r.chunks) { const n = Math.min(c.length, total - o); all.set(c.subarray(0, n), o); o += n; if (o >= total) break; }
+  const data = trimAndNormalize(all, ctx.sampleRate);
+  if (!data) { toast('音が小さいか短すぎました。もう一度どうぞ', 2200); return; }
+  const card = addCard(data, ctx.sampleRate);
+  saveCard(card);
+  // ポケットに入れて、パートに空きがあればすぐパッドにする
+  if (parts.length < MAX_PARTS) {
+    pushUndo();
+    const p = createPart(card.id);
+    parts.push(p); state.selected = p.id;
+    renderAll();
+    playPart(p, ctx.currentTime + 0.02);
+    toast(`${card.name}：${INSTRUMENTS[card.inst].name}にしました`);
+  } else {
+    renderPocketCount();
+    toast(`ポケットに入れました（パッドは${MAX_PARTS}つまで）`, 2400);
+  }
+}
+
+// 音が始まる所から切り出し、終わりの無音も落として、音量をそろえる
+function trimAndNormalize(data, sr) {
+  let peak = 0;
+  for (let i = 0; i < data.length; i++) { const a = Math.abs(data[i]); if (a > peak) peak = a; }
+  if (peak < 0.01) return null;
+  const th = Math.max(0.02, peak * 0.1);
+  let start = 0; while (start < data.length && Math.abs(data[start]) < th) start++;
+  let end = data.length - 1; while (end > start && Math.abs(data[end]) < peak * 0.02) end--;
+  start = Math.max(0, start - Math.floor(sr * 0.003));
+  end = Math.min(data.length, end + Math.floor(sr * 0.05));
+  const len = end - start;
+  if (len < sr * 0.02) return null;
+  const gain = 0.9 / peak;
+  const out = new Float32Array(len);
+  const fadeIn = Math.floor(sr * 0.002), fadeOut = Math.min(Math.floor(sr * 0.02), len >> 1);
+  for (let i = 0; i < len; i++) {
+    let g = gain;
+    if (i < fadeIn) g *= i / fadeIn;
+    if (i > len - fadeOut) g *= (len - i) / fadeOut;
+    out[i] = data[start + i] * g;
+  }
+  return out;
+}
+
+// 低い音か高い音かで楽器を決める（ゼロ交差で大まかな高さを見る）
+function analyze(data, sr) {
+  const n = Math.min(data.length, Math.floor(sr * 0.15));
+  let zc = 0;
+  for (let i = 1; i < n; i++) if ((data[i - 1] < 0) !== (data[i] < 0)) zc++;
+  const freq = Math.max(30, (zc / 2) * (sr / n));
+  const dur = data.length / sr;
+  let inst;
+  if (freq < 200) inst = dur < 0.45 ? 'kick' : 'bass';
+  else if (freq < 1200) inst = 'melody';
+  else inst = 'rhythm';
+  return { freq, inst };
+}
+
+// ===================== ポケット（カード） =====================
+function addCard(data, sr, saved) {
+  const buffer = ctx.createBuffer(1, data.length, sr);
+  buffer.getChannelData(0).set(data);
+  const a = analyze(data, sr);
+  const num = saved ? saved.num : ++cardCounter;
+  if (saved) cardCounter = Math.max(cardCounter, num);
+  const card = {
+    id: saved ? saved.id : 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    num, name: '音' + num, inst: a.inst, freq: a.freq, buffer, data, sr,
+    created: saved ? saved.created : Date.now(),
+  };
+  cards.set(card.id, card);
+  return card;
+}
+
+function renderPocketCount() { $('pocketCount').textContent = cards.size; }
+
+function renderPocket() {
+  const box = $('cards');
+  box.innerHTML = '';
+  const list = [...cards.values()].sort((a, b) => b.created - a.created);
+  if (!list.length) { box.innerHTML = '<div class="empty">まだ音がありません。<br>赤い「音をとる」で録ってね</div>'; return; }
+  for (const c of list) {
+    const el = document.createElement('div');
+    el.className = 'card';
+    el.innerHTML = `
+      <div class="top2"><div class="sq" style="background:${INSTRUMENTS[c.inst].color}"></div>
+        <div><div class="nm">${c.name}</div><div class="meta">${INSTRUMENTS[c.inst].name}・${c.buffer.duration.toFixed(2)}秒</div></div></div>
+      <div class="btns"><button class="use">パートへ</button><button class="x" aria-label="消す">✕</button></div>`;
+    el.querySelector('.sq').addEventListener('click', () => previewCard(c));
+    el.querySelector('.nm').addEventListener('click', () => previewCard(c));
+    el.querySelector('.use').addEventListener('click', () => {
+      if (parts.length >= MAX_PARTS) { toast(`パッドは${MAX_PARTS}つまで。パートを✕で消してね`, 2400); return; }
+      pushUndo();
+      const p = createPart(c.id);
+      parts.push(p); state.selected = p.id;
+      renderAll(); closePocket();
+      playPart(p, ctx.currentTime + 0.02);
+    });
+    el.querySelector('.x').addEventListener('click', () => {
+      if (parts.some(p => p.cardId === c.id)) { toast('パートで使っている音は消せません'); return; }
+      cards.delete(c.id); deleteCard(c.id);
+      renderPocket(); renderPocketCount();
+    });
+    box.appendChild(el);
+  }
+}
+function previewCard(c) {
+  const s = ctx.createBufferSource(); s.buffer = c.buffer; s.connect(mixBus); s.start();
+}
+function openPocket() { renderPocket(); $('pocket').classList.remove('hidden'); }
+function closePocket() { $('pocket').classList.add('hidden'); }
+
+// ---- 端末の中だけに保存（IndexedDB）----
+let dbp = null;
+function db() {
+  if (dbp) return dbp;
+  dbp = new Promise((res, rej) => {
+    const r = indexedDB.open('mugbeat', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('cards', { keyPath: 'id' });
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+  return dbp;
+}
+async function saveCard(c) {
+  try {
+    const d = await db();
+    d.transaction('cards', 'readwrite').objectStore('cards').put({ id: c.id, num: c.num, sr: c.sr, data: c.data, created: c.created });
+  } catch (e) { console.warn('save failed', e); }
+}
+async function deleteCard(id) {
+  try { const d = await db(); d.transaction('cards', 'readwrite').objectStore('cards').delete(id); } catch (e) {}
+}
+async function loadCards() {
+  try {
+    const d = await db();
+    const all = await new Promise((res, rej) => {
+      const r = d.transaction('cards').objectStore('cards').getAll();
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    });
+    for (const s of all) addCard(s.data instanceof Float32Array ? s.data : new Float32Array(s.data), s.sr, s);
+  } catch (e) { console.warn('load failed', e); }
+  renderPocketCount();
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+}
+
+// ===================== たたく =====================
+function hitPad(p) {
+  if (rec) return;
+  if (state.selected !== p.id) { state.selected = p.id; renderParts(); renderSliders(); renderPads(); }
+  const now = ctx.currentTime;
+  playPart(p, now);
+  if (!state.tapMode || !state.playing) return;
+  // 聞こえている位置に記録する（出力の遅れを差し引く）
+  const raw = posAt(now - outLatency());
+  if (raw == null) return;
+  const target = Math.round(raw);
+  let d = target - raw;
+  let pos = raw + d * state.quant;                       // 寄せる強さ
+  pos = ((pos % STEPS) + STEPS) % STEPS;
+  // ほぼ同じ所にもう入っていたら重ねない
+  const near = p.events.some(e => {
+    const diff = Math.abs(e.pos - pos);
+    return Math.min(diff, STEPS - diff) < 0.3;
+  });
+  if (near) return;
+  pushUndo();
+  p.events.push({ pos, skipAt: now });
+  renderDots(p);
+}
+
+// ===================== 技 =====================
+function trickDown(name) {
+  if (!ctx) return;
+  if (name === 'break') {
+    tricks.break = true; tricks.breakRelease = false;
+    for (const p of parts) if (p.inst !== 'kick') { p.mute.gain.cancelScheduledValues(ctx.currentTime); p.mute.gain.setTargetAtTime(0, ctx.currentTime, 0.01); }
+  } else if (name === 'renda') {
+    tricks.rendaPart = lastPlayed || partById.get(state.selected) || null;
+    tricks.renda = !!tricks.rendaPart;
+  } else if (name === 'tape') {
+    if (!state.playing) return;
+    tricks.tape = true; tricks.tapeStopped = false;
+    tricks.tapeStart = ctx.currentTime;
+    for (const v of voices) {
+      const pr = v.src.playbackRate;
+      pr.cancelScheduledValues(ctx.currentTime);
+      pr.setValueAtTime(pr.value, ctx.currentTime);
+      pr.linearRampToValueAtTime(0.02, ctx.currentTime + TAPE_SEC);
+    }
+  }
+}
+function trickUp(name) {
+  if (!ctx) return;
+  if (name === 'break') {
+    if (!tricks.break) return;
+    tricks.break = false;
+    if (state.playing) tricks.breakRelease = true;
+    else for (const p of parts) p.mute.gain.setTargetAtTime(1, ctx.currentTime, 0.01);
+  } else if (name === 'renda') {
+    tricks.renda = false;
+  } else if (name === 'tape') {
+    if (!tricks.tape) return;
+    tricks.tape = false; tricks.tapeStopped = false;
+    for (const v of voices) { try { v.src.stop(); } catch (e) {} }
+    // 次の小節の頭から、元の速さで再開
+    step = (Math.ceil(step / 16) * 16) % STEPS;
+    nextTime = ctx.currentTime + 0.05;
+    timeline.length = 0;
+  }
+}
+
+// ===================== 画面 =====================
+function renderAll() { renderParts(); renderSliders(); renderPads(); renderPocketCount(); }
+
+function renderParts() {
+  const box = $('parts');
+  [...box.querySelectorAll('.part, .empty')].forEach(el => el.remove());
+  if (!parts.length) {
+    const e = document.createElement('div'); e.className = 'empty';
+    e.textContent = '赤い「音をとる」を押している間だけ録音します';
+    box.appendChild(e); return;
+  }
+  for (const p of parts) {
+    const inst = INSTRUMENTS[p.inst];
+    const card = cards.get(p.cardId);
+    const el = document.createElement('div');
+    el.className = 'part' + (p.id === state.selected ? ' sel' : '');
+    el.dataset.id = p.id;
+    el.style.setProperty('--c', inst.color);
+    el.innerHTML = `
+      <div class="nm"><div class="sq" style="background:${inst.color}"></div><span class="pn">${card ? card.name : ''}</span><span class="inst">${inst.name}</span></div>
+      <div class="dots">${'<i></i>'.repeat(STEPS)}</div>
+      <button class="del" aria-label="パートを消す">✕</button>`;
+    el.addEventListener('pointerdown', e => {
+      if (e.target.closest('.del') || e.target.closest('.inst')) return;
+      state.selected = p.id; renderParts(); renderSliders(); renderPads();
+    });
+    // 楽器を選び直す（タップで順番に切り替え）
+    el.querySelector('.inst').addEventListener('click', () => {
+      if (state.selected !== p.id) { state.selected = p.id; renderParts(); renderSliders(); renderPads(); return; }
+      pushUndo();
+      p.inst = INST_ORDER[(INST_ORDER.indexOf(p.inst) + 1) % INST_ORDER.length];
+      p.semi = initialSemi(p.inst, card.freq);
+      p.komori = INSTRUMENTS[p.inst].komori;
+      if (tricks.break) p.mute.gain.setTargetAtTime(p.inst === 'kick' ? 1 : 0, ctx.currentTime, 0.01);
+      applyParams(p);
+      renderAll();
+      playPart(p, ctx.currentTime + 0.01);
+    });
+    el.querySelector('.del').addEventListener('click', () => {
+      pushUndo();
+      p.mute.gain.setTargetAtTime(0, ctx.currentTime, 0.01);
+      parts = parts.filter(x => x !== p);
+      state.selected = parts.length ? parts[parts.length - 1].id : null;
+      renderAll();
+      toast('パートを消しました（↶でもどせます）');
+    });
+    box.appendChild(el);
+    renderDots(p);
+  }
+}
+
+function renderDots(p) {
+  const el = document.querySelector(`.part[data-id="${p.id}"] .dots`);
+  if (!el) return;
+  const on = new Set(p.events.map(e => Math.round(e.pos) % STEPS));
+  [...el.children].forEach((d, i) => d.classList.toggle('on', on.has(i)));
+}
+
+// ---- 縦スライダー ----
+const sliderEls = {};
+function buildSliders() {
+  const box = $('sliders');
+  for (const s of SLIDERS) {
+    const el = document.createElement('div');
+    el.className = 'vs';
+    el.innerHTML = `<div class="val"></div><div class="track"><div class="fill"></div>${s.min < 0 ? '<div class="zero"></div>' : ''}</div><div class="lab">${s.label}</div>`;
+    box.appendChild(el);
+    const track = el.querySelector('.track');
+    sliderEls[s.key] = { el, track, fill: el.querySelector('.fill'), val: el.querySelector('.val'), zero: el.querySelector('.zero'), s };
+    let active = false;
+    const setFromY = y => {
+      const p = partById.get(state.selected); if (!p) return;
+      const r = track.getBoundingClientRect();
+      const ratio = clamp(1 - (y - r.top) / r.height, 0, 1);
+      let v = s.min + ratio * (s.max - s.min);
+      v = Math.round(v / s.step) * s.step;
+      v = +v.toFixed(2);
+      if (v === p[s.key]) return;
+      p[s.key] = v;
+      applyParams(p);
+      drawSlider(s.key, p);
+    };
+    track.addEventListener('pointerdown', e => {
+      if (!partById.get(state.selected)) return;
+      active = true; track.setPointerCapture(e.pointerId);
+      pushUndo();
+      setFromY(e.clientY);
+    });
+    track.addEventListener('pointermove', e => { if (active) setFromY(e.clientY); });
+    const end = () => {
+      if (!active) return;
+      active = false;
+      // 止まっているときは、離したら1回鳴らして確かめる
+      const p = partById.get(state.selected);
+      if (p && !state.playing) playPart(p, ctx.currentTime + 0.01);
+    };
+    track.addEventListener('pointerup', end);
+    track.addEventListener('pointercancel', end);
+  }
+}
+function drawSlider(key, p) {
+  const o = sliderEls[key], s = o.s;
+  const v = p ? p[key] : s.min;
+  const ratio = (v - s.min) / (s.max - s.min);
+  const c = p ? INSTRUMENTS[p.inst].color : '#555';
+  o.el.style.setProperty('--c', c);
+  if (s.min < 0) {
+    const z = (0 - s.min) / (s.max - s.min);
+    o.zero.style.bottom = (z * 100) + '%';
+    o.fill.style.bottom = (Math.min(z, ratio) * 100) + '%';
+    o.fill.style.height = (Math.abs(ratio - z) * 100) + '%';
+  } else {
+    o.fill.style.bottom = '0'; o.fill.style.height = (ratio * 100) + '%';
+  }
+  o.val.textContent = p ? s.fmt(v) : '';
+}
+function renderSliders() {
+  const p = partById.get(state.selected);
+  $('sliders').classList.toggle('off', !p);
+  for (const s of SLIDERS) drawSlider(s.key, p);
+}
+
+// ---- パッド ----
+function renderPads() {
+  const box = $('pads');
+  box.innerHTML = '';
+  for (let i = 0; i < MAX_PARTS; i++) {
+    const p = parts[i];
+    const el = document.createElement('div');
+    if (!p) {
+      el.className = 'pad empty';
+      el.textContent = i === parts.length ? '音をとると\nここに入る' : '';
+      box.appendChild(el); continue;
+    }
+    el.className = 'pad has' + (p.id === state.selected ? ' sel' : '');
+    el.dataset.id = p.id;
+    el.style.setProperty('--c', INSTRUMENTS[p.inst].color);
+    const cn = cards.get(p.cardId);
+    el.innerHTML = `<span class="pn">${cn ? cn.name : ''}</span><span>${INSTRUMENTS[p.inst].name}</span>`;
+    el.addEventListener('pointerdown', e => { e.preventDefault(); hitPad(p); });
+    box.appendChild(el);
+  }
+}
+
+// ---- はやさ・はね・寄せ（上下になぞって変える） ----
+function makeScrub(id, label, get, set, min, max, stepv, fmt) {
+  const el = $(id);
+  el.innerHTML = `<span class="l">${label}</span><span class="v"></span>`;
+  const v = el.querySelector('.v');
+  const draw = () => { v.textContent = fmt(get()); };
+  draw();
+  let startY = 0, startV = 0, active = false;
+  el.addEventListener('pointerdown', e => {
+    active = true; el.setPointerCapture(e.pointerId); el.classList.add('active');
+    startY = e.clientY; startV = get();
+    toast(`${label}：上下になぞって変える`, 1200);
+  });
+  el.addEventListener('pointermove', e => {
+    if (!active) return;
+    const dv = Math.round((startY - e.clientY) / 6) * stepv;
+    set(clamp(+(startV + dv).toFixed(2), min, max)); draw();
+  });
+  const end = () => { active = false; el.classList.remove('active'); };
+  el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+}
+
+// ---- なぞるパッド（全体：横＝こもり、縦＝ひびき。離すと戻る） ----
+function setupXY() {
+  const xy = $('xy'), dot = $('xyDot');
+  let active = false;
+  const rest = () => { dot.style.left = '100%'; dot.style.top = '100%'; };
+  rest();
+  const apply = (x, y) => {
+    const r = xy.getBoundingClientRect();
+    const fx = clamp((x - r.left) / r.width, 0, 1);
+    const fy = clamp((y - r.top) / r.height, 0, 1);
+    dot.style.left = (fx * 100) + '%'; dot.style.top = (fy * 100) + '%';
+    const now = ctx.currentTime;
+    globalFilter.frequency.setTargetAtTime(komoriToFreq((1 - fx) * 0.92), now, 0.02);   // 左ほどこもる
+    globalSend.gain.setTargetAtTime((1 - fy) * 1.2, now, 0.03);                          // 上ほどひびく
+  };
+  xy.addEventListener('pointerdown', e => { if (!ctx) return; active = true; xy.setPointerCapture(e.pointerId); xy.classList.add('active'); apply(e.clientX, e.clientY); });
+  xy.addEventListener('pointermove', e => { if (active) apply(e.clientX, e.clientY); });
+  const end = () => {
+    if (!active) return;
+    active = false; xy.classList.remove('active'); rest();
+    const now = ctx.currentTime;
+    globalFilter.frequency.setTargetAtTime(20000, now, 0.12);
+    globalSend.gain.setTargetAtTime(0, now, 0.25);
+  };
+  xy.addEventListener('pointerup', end); xy.addEventListener('pointercancel', end);
+}
+
+// ===================== つなぐ =====================
+function bindUI() {
+  $('play').addEventListener('click', async () => { await resumeAudio(); state.playing ? stopLoop() : startLoop(); });
+  $('metro').addEventListener('click', () => { state.metro = !state.metro; $('metro').classList.toggle('on', state.metro); toast('メトロノーム ' + (state.metro ? 'オン' : 'オフ'), 900); });
+  $('undo').addEventListener('click', undo);
+  $('pocketBtn').addEventListener('click', openPocket);
+  $('pocketClose').addEventListener('click', closePocket);
+
+  makeScrub('tempo', 'はやさ', () => state.tempo, v => { state.tempo = v; }, 60, 140, 1, v => v);
+  makeScrub('swing', 'はね', () => state.swing, v => { state.swing = v; }, 0, 1, 0.05, v => Math.round(v * 100) + '%');
+  makeScrub('quant', '寄せ', () => state.quant, v => { state.quant = v; }, 0, 1, 0.05, v => Math.round(v * 100) + '%');
+
+  const recBtn = $('rec');
+  recBtn.addEventListener('pointerdown', e => { e.preventDefault(); startRec(); });
+  ['pointerup', 'pointercancel'].forEach(ev => recBtn.addEventListener(ev, stopRec));
+
+  $('tap').addEventListener('click', async () => {
+    await resumeAudio();
+    if (!parts.length) { toast('先に「音をとる」で音を録ってね'); return; }
+    state.tapMode = !state.tapMode;
+    $('tap').classList.toggle('on', state.tapMode);
+    if (state.tapMode && !state.playing) startLoop();
+    toast(state.tapMode ? 'パッドを叩くとループに入るよ' : '叩いても記録しません', 1400);
+  });
+
+  document.querySelectorAll('.trick').forEach(b => {
+    const name = b.dataset.trick;
+    b.addEventListener('pointerdown', e => { e.preventDefault(); b.setPointerCapture(e.pointerId); b.classList.add('held'); trickDown(name); });
+    const up = () => { if (!b.classList.contains('held')) return; b.classList.remove('held'); trickUp(name); };
+    b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up);
+  });
+
+  buildSliders();
+  setupXY();
+}
+
+$('startBtn').addEventListener('click', async () => {
+  setupAudio();
+  setSessionType('playback');
+  const b = ctx.createBuffer(1, 1, ctx.sampleRate);
+  const s = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination); s.start();
+  await resumeAudio();
+  bindUI();
+  await loadCards();
+  renderAll();
+  $('start').remove();
+  requestAnimationFrame(frame);
+});
+
+// テスト用の入口（画面には出ない）
+window.__mug = { state, get parts() { return parts; }, cards, addCard: (d, sr) => addCard(d, sr), createPart, renderAll, get ctx() { return ctx; }, posAt };
+})();
