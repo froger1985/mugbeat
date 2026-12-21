@@ -5,18 +5,20 @@
 
 // ===================== 設定 =====================
 const STEPS = 32;                 // 2小節 × 16分音符
-const MAX_PARTS = 6;
+const MAX_PARTS = 8;
 const MAX_REC_SEC = 4;
 const LOOKAHEAD = 0.12;           // 先回りして鳴らす秒数
 const TAPE_SEC = 1.5;             // テープ：止まるまでの秒数
 
+// 楽器：色と、たかさ・こもりの初期値が変わる（target は録った音をそろえる高さ。null は元の高さのまま）
 const INSTRUMENTS = {
-  kick:   { name: 'キック',   color: '#ff9f43', target: 55,  komori: 0.55 },
-  bass:   { name: 'ベース',   color: '#a970ff', target: 110, komori: 0.35 },
-  melody: { name: 'メロディ', color: '#2fc6b5', target: 523, komori: 0 },
-  rhythm: { name: 'リズム',   color: '#ff7eb6', target: null, komori: 0 },
+  kick:   { name: 'キック',     color: '#ff9f43', target: 55,  komori: 0.55 },
+  snare:  { name: 'スネア',     color: '#ffd84d', target: null, komori: 0 },
+  hat:    { name: 'ハイハット', color: '#4cc9f0', target: null, komori: 0 },
+  bass:   { name: 'ベース',     color: '#a970ff', target: 110, komori: 0.35 },
+  melody: { name: 'メロディ',   color: '#ff7eb6', target: 523, komori: 0 },
 };
-const INST_ORDER = ['kick', 'bass', 'melody', 'rhythm'];
+const INST_ORDER = ['kick', 'snare', 'hat', 'bass', 'melody'];
 
 const SLIDERS = [
   { key: 'semi',  label: 'たかさ', min: -24, max: 12, step: 1, fmt: v => (v > 0 ? '+' : '') + v },
@@ -29,7 +31,7 @@ const SLIDERS = [
 const state = {
   tempo: 90,
   swing: 0.2,
-  quant: 0.75,
+  quant: 1,
   metro: true,
   playing: false,
   tapMode: false,
@@ -126,11 +128,14 @@ function createPart(cardId, opts = {}) {
   // 音の通り道：フィルター → ブレイク用の消音 → 乾いた音／ひびき
   p.filter = ctx.createBiquadFilter(); p.filter.type = 'lowpass'; p.filter.Q.value = 0.8;
   p.filter.frequency.value = komoriToFreq(p.komori);
-  p.mute = ctx.createGain();
+  p.mute = ctx.createGain();                       // ブレイク用
+  p.onoff = ctx.createGain();                      // パートを消す／出す
+  p.on = opts.on != null ? opts.on : true;
+  p.onoff.gain.value = p.on ? 1 : 0;
   p.send = ctx.createGain(); p.send.gain.value = p.hibiki;
-  p.filter.connect(p.mute);
-  p.mute.connect(mixBus);
-  p.mute.connect(p.send).connect(reverbIn);
+  p.filter.connect(p.mute).connect(p.onoff);
+  p.onoff.connect(mixBus);
+  p.onoff.connect(p.send).connect(reverbIn);
   partById.set(p.id, p);
   return p;
 }
@@ -147,6 +152,7 @@ function applyParams(p, smooth = true) {
   const set = (param, v) => smooth ? param.setTargetAtTime(v, now, 0.03) : param.setValueAtTime(v, now);
   set(p.filter.frequency, komoriToFreq(p.komori));
   set(p.send.gain, p.hibiki);
+  set(p.onoff.gain, p.on ? 1 : 0);
   // 鳴っている途中の音にも、たかさを反映
   const rate = Math.pow(2, p.semi / 12);
   for (const v of voices) if (v.part === p) v.src.playbackRate.setTargetAtTime(rate * tapeFactorAt(now), now, 0.015);
@@ -315,7 +321,7 @@ function flashDot(pid, col) {
 function snapshot() {
   return {
     selected: state.selected,
-    parts: parts.map(p => ({ id: p.id, cardId: p.cardId, inst: p.inst, semi: p.semi, komori: p.komori, hibiki: p.hibiki, nagasa: p.nagasa, events: p.events.map(e => ({ pos: e.pos })) })),
+    parts: parts.map(p => ({ id: p.id, cardId: p.cardId, inst: p.inst, semi: p.semi, komori: p.komori, hibiki: p.hibiki, nagasa: p.nagasa, on: p.on, events: p.events.map(e => ({ pos: e.pos })) })),
   };
 }
 function pushUndo() { undoStack.push(snapshot()); if (undoStack.length > 100) undoStack.shift(); }
@@ -327,7 +333,7 @@ function undo() {
   parts = s.parts.filter(x => cards.has(x.cardId)).map(x => {
     let p = partById.get(x.id);
     if (!p) p = createPart(x.cardId, x);
-    Object.assign(p, { cardId: x.cardId, inst: x.inst, semi: x.semi, komori: x.komori, hibiki: x.hibiki, nagasa: x.nagasa, events: x.events.map(e => ({ ...e })) });
+    Object.assign(p, { cardId: x.cardId, inst: x.inst, semi: x.semi, komori: x.komori, hibiki: x.hibiki, nagasa: x.nagasa, on: x.on, events: x.events.map(e => ({ ...e })) });
     p.mute.gain.cancelScheduledValues(ctx.currentTime);
     p.mute.gain.setValueAtTime(tricks.break && p.inst !== 'kick' ? 0 : 1, ctx.currentTime);
     applyParams(p);
@@ -450,14 +456,72 @@ function analyze(data, sr) {
   let inst;
   if (freq < 200) inst = dur < 0.45 ? 'kick' : 'bass';
   else if (freq < 1200) inst = 'melody';
-  else inst = 'rhythm';
+  else inst = dur < 0.25 ? 'hat' : 'snare';
   return { freq, inst };
 }
 
+// ===================== 最初から入っている音（キック・スネア・ハイハット） =====================
+async function renderDrum(kind) {
+  const sr = ctx.sampleRate;
+  const len = Math.floor(sr * (kind === 'kick' ? 0.45 : kind === 'snare' ? 0.3 : 0.12));
+  const oc = new OfflineAudioContext(1, len, sr);
+  const noise = () => {
+    const b = oc.createBuffer(1, len, sr), d = b.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    const n = oc.createBufferSource(); n.buffer = b; return n;
+  };
+  if (kind === 'kick') {
+    const o = oc.createOscillator(), g = oc.createGain();
+    o.frequency.setValueAtTime(160, 0); o.frequency.exponentialRampToValueAtTime(45, 0.12);
+    g.gain.setValueAtTime(1, 0); g.gain.exponentialRampToValueAtTime(0.001, 0.42);
+    o.connect(g).connect(oc.destination); o.start(0);
+  } else if (kind === 'snare') {
+    const n = noise(), hp = oc.createBiquadFilter(), g = oc.createGain();
+    hp.type = 'highpass'; hp.frequency.value = 1500;
+    g.gain.setValueAtTime(0.8, 0); g.gain.exponentialRampToValueAtTime(0.001, 0.22);
+    n.connect(hp).connect(g).connect(oc.destination); n.start(0);
+    const o = oc.createOscillator(), g2 = oc.createGain();
+    o.frequency.value = 190; o.type = 'triangle';
+    g2.gain.setValueAtTime(0.7, 0); g2.gain.exponentialRampToValueAtTime(0.001, 0.1);
+    o.connect(g2).connect(oc.destination); o.start(0);
+  } else {
+    const n = noise(), hp = oc.createBiquadFilter(), g = oc.createGain();
+    hp.type = 'highpass'; hp.frequency.value = 7000;
+    g.gain.setValueAtTime(0.9, 0); g.gain.exponentialRampToValueAtTime(0.001, 0.06);
+    n.connect(hp).connect(g).connect(oc.destination); n.start(0);
+  }
+  const buf = await oc.startRendering();
+  const d = buf.getChannelData(0);
+  let pk = 0; for (let i = 0; i < d.length; i++) pk = Math.max(pk, Math.abs(d[i]));
+  const level = { kick: 0.9, snare: 0.6, hat: 0.3 }[kind];
+  const out = new Float32Array(d.length);
+  for (let i = 0; i < d.length; i++) out[i] = d[i] / (pk || 1) * level;
+  return out;
+}
+
+const DRUMS = [
+  { id: 'b-kick',  name: 'キック',     inst: 'kick',  steps: [0, 8, 16, 24] },                  // 1・3拍
+  { id: 'b-snare', name: 'スネア',     inst: 'snare', steps: [4, 12, 20, 28] },                 // 2・4拍
+  { id: 'b-hat',   name: 'ハイハット', inst: 'hat',   steps: [...Array(16)].map((_, i) => i * 2) }, // 8分
+];
+async function setupDrums() {
+  for (const dr of DRUMS) addCard(await renderDrum(dr.inst), ctx.sampleRate, null, dr);
+  for (const dr of DRUMS) {
+    const p = createPart(dr.id, { semi: 0, komori: 0, hibiki: dr.inst === 'snare' ? 0.15 : 0, events: dr.steps.map(pos => ({ pos })) });
+    parts.push(p);
+  }
+  state.selected = parts[0].id;
+}
+
 // ===================== ポケット（カード） =====================
-function addCard(data, sr, saved) {
+function addCard(data, sr, saved, builtin) {
   const buffer = ctx.createBuffer(1, data.length, sr);
   buffer.getChannelData(0).set(data);
+  if (builtin) {
+    const card = { id: builtin.id, num: 0, name: builtin.name, inst: builtin.inst, freq: null, buffer, data, sr, created: 0, builtin: true };
+    cards.set(card.id, card);
+    return card;
+  }
   const a = analyze(data, sr);
   const num = saved ? saved.num : ++cardCounter;
   if (saved) cardCounter = Math.max(cardCounter, num);
@@ -470,20 +534,20 @@ function addCard(data, sr, saved) {
   return card;
 }
 
-function renderPocketCount() { $('pocketCount').textContent = cards.size; }
+function renderPocketCount() { $('pocketCount').textContent = [...cards.values()].filter(c => !c.builtin).length; }
 
 function renderPocket() {
   const box = $('cards');
   box.innerHTML = '';
-  const list = [...cards.values()].sort((a, b) => b.created - a.created);
+  const list = [...cards.values()].sort((a, b) => b.created - a.created);   // 最初から入っている音は最後
   if (!list.length) { box.innerHTML = '<div class="empty">まだ音がありません。<br>赤い「音をとる」で録ってね</div>'; return; }
   for (const c of list) {
     const el = document.createElement('div');
     el.className = 'card';
     el.innerHTML = `
       <div class="top2"><div class="sq" style="background:${INSTRUMENTS[c.inst].color}"></div>
-        <div><div class="nm">${c.name}</div><div class="meta">${INSTRUMENTS[c.inst].name}・${c.buffer.duration.toFixed(2)}秒</div></div></div>
-      <div class="btns"><button class="use">パートへ</button><button class="x" aria-label="消す">✕</button></div>`;
+        <div><div class="nm">${c.name}</div><div class="meta">${c.builtin ? 'さいしょから入っている音' : INSTRUMENTS[c.inst].name + '・' + c.buffer.duration.toFixed(2) + '秒'}</div></div></div>
+      <div class="btns"><button class="use">パートへ</button>${c.builtin ? '' : '<button class="x" aria-label="消す">✕</button>'}</div>`;
     el.querySelector('.sq').addEventListener('click', () => previewCard(c));
     el.querySelector('.nm').addEventListener('click', () => previewCard(c));
     el.querySelector('.use').addEventListener('click', () => {
@@ -494,7 +558,7 @@ function renderPocket() {
       renderAll(); closePocket();
       playPart(p, ctx.currentTime + 0.02);
     });
-    el.querySelector('.x').addEventListener('click', () => {
+    if (!c.builtin) el.querySelector('.x').addEventListener('click', () => {
       if (parts.some(p => p.cardId === c.id)) { toast('パートで使っている音は消せません'); return; }
       cards.delete(c.id); deleteCard(c.id);
       renderPocket(); renderPocketCount();
@@ -623,15 +687,15 @@ function renderParts() {
     const inst = INSTRUMENTS[p.inst];
     const card = cards.get(p.cardId);
     const el = document.createElement('div');
-    el.className = 'part' + (p.id === state.selected ? ' sel' : '');
+    el.className = 'part' + (p.id === state.selected ? ' sel' : '') + (p.on ? '' : ' off');
     el.dataset.id = p.id;
     el.style.setProperty('--c', inst.color);
     el.innerHTML = `
-      <div class="nm"><div class="sq" style="background:${inst.color}"></div><span class="pn">${card ? card.name : ''}</span><span class="inst">${inst.name}</span></div>
+      <div class="nm"><button class="sq onoff" aria-label="鳴らす／消す">${p.on ? SPK_ON : SPK_OFF}</button><span class="pn">${card && !card.builtin ? card.name : ''}</span><span class="inst">${inst.name}</span></div>
       <div class="dots">${'<i></i>'.repeat(STEPS)}</div>
       <button class="del" aria-label="パートを消す">✕</button>`;
     el.addEventListener('pointerdown', e => {
-      if (e.target.closest('.del') || e.target.closest('.inst')) return;
+      if (e.target.closest('.del') || e.target.closest('.inst') || e.target.closest('.onoff')) return;
       state.selected = p.id; renderParts(); renderSliders(); renderPads();
     });
     // 楽器を選び直す（タップで順番に切り替え）
@@ -646,18 +710,28 @@ function renderParts() {
       renderAll();
       playPart(p, ctx.currentTime + 0.01);
     });
+    // パートの音を消す／出す（記録した音は残る）
+    el.querySelector('.onoff').addEventListener('click', () => {
+      pushUndo();
+      p.on = !p.on;
+      applyParams(p);
+      renderParts(); renderPads();
+    });
     el.querySelector('.del').addEventListener('click', () => {
       pushUndo();
       p.mute.gain.setTargetAtTime(0, ctx.currentTime, 0.01);
       parts = parts.filter(x => x !== p);
       state.selected = parts.length ? parts[parts.length - 1].id : null;
       renderAll();
-      toast('パートを消しました（↶でもどせます）');
+      toast('パートを消しました（←でもどせます）');
     });
     box.appendChild(el);
     renderDots(p);
   }
 }
+
+const SPK_ON = '<svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>';
+const SPK_OFF = '<svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16 9l6 6M22 9l-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
 
 function renderDots(p) {
   const el = document.querySelector(`.part[data-id="${p.id}"] .dots`);
@@ -742,36 +816,45 @@ function renderPads() {
       el.textContent = i === parts.length ? '音をとると\nここに入る' : '';
       box.appendChild(el); continue;
     }
-    el.className = 'pad has' + (p.id === state.selected ? ' sel' : '');
+    el.className = 'pad has' + (p.id === state.selected ? ' sel' : '') + (p.on ? '' : ' off');
     el.dataset.id = p.id;
     el.style.setProperty('--c', INSTRUMENTS[p.inst].color);
     const cn = cards.get(p.cardId);
-    el.innerHTML = `<span class="pn">${cn ? cn.name : ''}</span><span>${INSTRUMENTS[p.inst].name}</span>`;
+    el.innerHTML = `<span class="pn">${cn && !cn.builtin ? cn.name : ''}</span><span>${INSTRUMENTS[p.inst].name}</span>`;
     el.addEventListener('pointerdown', e => { e.preventDefault(); hitPad(p); });
     box.appendChild(el);
   }
 }
 
 // ---- はやさ・はね・寄せ（上下になぞって変える） ----
+// 押すとバーが出てきて変えられる。しばらく触らなければ消える
+let popHide = null, popFor = null;
 function makeScrub(id, label, get, set, min, max, stepv, fmt) {
   const el = $(id);
   el.innerHTML = `<span class="l">${label}</span><span class="v"></span>`;
   const v = el.querySelector('.v');
   const draw = () => { v.textContent = fmt(get()); };
   draw();
-  let startY = 0, startV = 0, active = false;
-  el.addEventListener('pointerdown', e => {
-    active = true; el.setPointerCapture(e.pointerId); el.classList.add('active');
-    startY = e.clientY; startV = get();
-    toast(`${label}：上下になぞって変える`, 1200);
+  el.addEventListener('click', () => {
+    if (popFor === id) { hidePop(); return; }
+    popFor = id;
+    document.querySelectorAll('.scrub').forEach(x => x.classList.toggle('active', x === el));
+    const pop = $('pop'), range = $('popRange');
+    $('popLabel').textContent = label;
+    range.min = min; range.max = max; range.step = stepv; range.value = get();
+    $('popVal').textContent = fmt(get());
+    range.oninput = () => { set(+(+range.value).toFixed(2)); draw(); $('popVal').textContent = fmt(get()); armPop(); };
+    const r = document.querySelector('.top').getBoundingClientRect();
+    pop.style.top = (r.bottom + 6) + 'px';
+    pop.classList.remove('hidden');
+    armPop();
   });
-  el.addEventListener('pointermove', e => {
-    if (!active) return;
-    const dv = Math.round((startY - e.clientY) / 6) * stepv;
-    set(clamp(+(startV + dv).toFixed(2), min, max)); draw();
-  });
-  const end = () => { active = false; el.classList.remove('active'); };
-  el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+}
+function armPop() { clearTimeout(popHide); popHide = setTimeout(hidePop, 2500); }
+function hidePop() {
+  clearTimeout(popHide); popFor = null;
+  $('pop').classList.add('hidden');
+  document.querySelectorAll('.scrub').forEach(x => x.classList.remove('active'));
 }
 
 // ---- なぞるパッド（全体：横＝こもり、縦＝ひびき。離すと戻る） ----
@@ -833,6 +916,8 @@ function bindUI() {
     b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up);
   });
 
+  $('popRange').addEventListener('pointerdown', armPop);
+  $('popRange').addEventListener('pointermove', armPop);
   buildSliders();
   setupXY();
 }
@@ -844,6 +929,7 @@ $('startBtn').addEventListener('click', async () => {
   const s = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination); s.start();
   await resumeAudio();
   bindUI();
+  await setupDrums();
   await loadCards();
   renderAll();
   $('start').remove();

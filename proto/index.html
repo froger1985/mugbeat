@@ -27,9 +27,16 @@
     <div class="chip scrub" id="swing" data-label="はね"></div>
     <div class="chip scrub" id="quant" data-label="寄せ"></div>
     <button id="metro" class="chip toggle on" aria-label="メトロノーム">♩</button>
-    <button id="undo" class="chip" aria-label="取り消し">↶</button>
+    <button id="undo" class="chip" aria-label="取り消し"><svg viewBox="0 0 24 24"><path d="M20 12H5M11 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <button id="pocketBtn" class="chip" aria-label="ポケット"><svg viewBox="0 0 24 24"><path d="M4 7h16l-1.5 12a2 2 0 0 1-2 1.8h-9a2 2 0 0 1-2-1.8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8 7V5.5a4 4 0 0 1 8 0V7" fill="none" stroke="currentColor" stroke-width="2"/></svg><span id="pocketCount">0</span></button>
   </header>
+
+  <!-- はやさ・はね・寄せ を変えるバー（しばらく触らなければ消える） -->
+  <div id="pop" class="pop hidden">
+    <div class="pop-label" id="popLabel"></div>
+    <input type="range" id="popRange">
+    <div class="pop-val" id="popVal"></div>
+  </div>
 
   <!-- パート一覧（見るだけのマス目つき） -->
   <section class="parts" id="parts">
