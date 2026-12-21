@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Mugbeat マイクのテスト</title>
+<style>
+  :root {
+    --bg: #15161a;
+    --panel: #23252c;
+    --text: #f2f2f2;
+    --sub: #9a9ca5;
+    --rec: #e5484d;      /* 音をとる：赤 */
+    --loop: #3e9bff;     /* ループ：青 */
+    --ok: #46c46e;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, "Hiragino Sans", sans-serif;
+    -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none;
+    touch-action: none;
+    overscroll-behavior: none;
+  }
+  main {
+    height: 100%;
+    display: flex; flex-direction: column; gap: 12px;
+    padding: calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 16px);
+  }
+  h1 { font-size: 17px; margin: 0; }
+  .status { font-size: 13px; color: var(--sub); min-height: 1.4em; }
+  .bar { display: flex; gap: 8px; align-items: center; }
+  button {
+    font: inherit; color: var(--text); border: 0; border-radius: 14px;
+    background: var(--panel); padding: 12px 14px; font-size: 15px;
+  }
+  button:disabled { opacity: .35; }
+  #play.on { background: var(--loop); }
+  .beats { display: flex; gap: 6px; margin-left: auto; }
+  .beats i { width: 12px; height: 12px; border-radius: 50%; background: var(--panel); }
+  .beats i.now { background: var(--loop); }
+
+  #slots { flex: 1; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+  .slot {
+    background: var(--panel); border-radius: 14px; padding: 10px 12px;
+    display: grid; grid-template-columns: 44px 1fr auto; gap: 6px 10px; align-items: center;
+  }
+  .slot .sw { width: 44px; height: 44px; border-radius: 10px; }
+  .slot .sw.hit { filter: brightness(1.8); }
+  .slot .name { font-size: 14px; }
+  .slot .name small { color: var(--sub); }
+  .slot select { font: inherit; font-size: 14px; background: #34363f; color: var(--text); border: 0; border-radius: 8px; padding: 6px; }
+  .slot .row { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--sub); }
+  .slot .row input { flex: 1; }
+  .slot .row output { width: 3.5em; text-align: right; color: var(--text); }
+  .empty { color: var(--sub); font-size: 14px; text-align: center; margin-top: 24px; }
+
+  input[type=range] { -webkit-appearance: none; appearance: none; height: 32px; background: transparent; }
+  input[type=range]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: #44464f; }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; margin-top: -11px; border-radius: 50%; background: #fff; }
+
+  #rec {
+    height: 120px; border-radius: 24px; font-size: 20px; font-weight: 700;
+    background: var(--rec); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  }
+  #rec.recording { background: #ff6b6f; box-shadow: 0 0 0 6px rgba(229,72,77,.35); }
+  #rec small { font-size: 13px; font-weight: 400; opacity: .9; }
+  #meter { height: 6px; border-radius: 3px; background: var(--panel); overflow: hidden; }
+  #meter b { display: block; height: 100%; width: 0; background: var(--rec); }
+
+  #start {
+    position: fixed; inset: 0; background: var(--bg); z-index: 10;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+    padding: 24px; text-align: center;
+  }
+  #start .big { font-size: 26px; font-weight: 700; padding: 22px 34px; background: var(--loop); border-radius: 20px; }
+  #start p { color: var(--sub); font-size: 15px; line-height: 1.6; margin: 0; }
+</style>
+</head>
+<body>
+<div id="start">
+  <p>Mugbeat マイクのテスト</p>
+  <button class="big" id="startBtn">タップしてはじめる</button>
+  <p>音が出ないときは、<br>iPhoneのマナーモードを切ってね</p>
+</div>
+
+<main>
+  <h1>マイクのテスト（録る → ループ → 音を変える）</h1>
+  <div class="status" id="status">準備中…</div>
+
+  <div class="bar">
+    <button id="play">▶ ループ</button>
+    <span style="font-size:13px;color:var(--sub)">はやさ 90</span>
+    <div class="beats" id="beats"><i></i><i></i><i></i><i></i></div>
+  </div>
+
+  <div id="slots"><div class="empty">まだ音がありません。<br>下の赤いボタンを押している間だけ録音します。</div></div>
+
+  <div id="meter"><b></b></div>
+  <button id="rec">● 音をとる<small>押している間だけ録音（最長4秒）</small></button>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  // ---- 設定 ----
+  const BPM = 90;
+  const STEPS = 32;              // 2小節 × 16分音符
+  const MAX_REC_SEC = 4;
+  const MAX_SLOTS = 4;
+  const COLORS = ['#f5a524', '#a970ff', '#2fc6b5', '#ff7eb6'];
+  const PATTERNS = {
+    '4つ打ち': s => s % 4 === 0,
+    'うら':   s => s % 4 === 2,
+    '8分':    s => s % 2 === 0,
+    '2・4拍': s => s % 8 === 4,
+    '1拍目だけ': s => s % 16 === 0,
+  };
+
+  const $ = id => document.getElementById(id);
+  const statusEl = $('status');
+  const setStatus = t => { statusEl.textContent = t; };
+
+  // ---- 音の土台 ----
+  let ctx, master, loopBus, limiter;
+  const slots = [];
+
+  function setupAudio() {
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    loopBus = ctx.createGain();           // ループ全体（録音中は0にする）
+    master = ctx.createGain();
+    master.gain.value = 0.8;
+    // 最後の出力に音量の上限（リミッター）
+    limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -3;
+    limiter.knee.value = 0;
+    limiter.ratio.value = 20;
+    limiter.attack.value = 0.002;
+    limiter.release.value = 0.1;
+    loopBus.connect(master).connect(limiter).connect(ctx.destination);
+  }
+
+  function setSessionType(type) {
+    // Safari 17+：'playback' だとマナーモードでも鳴る
+    try { if (navigator.audioSession) navigator.audioSession.type = type; } catch (e) {}
+  }
+
+  async function resumeAudio() {
+    if (ctx && ctx.state !== 'running') { try { await ctx.resume(); } catch (e) {} }
+  }
+
+  // 画面ロック・アプリ切り替えから戻ったら音を復活させる
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) resumeAudio(); });
+  window.addEventListener('pageshow', resumeAudio);
+  document.addEventListener('touchend', resumeAudio, { passive: true });
+
+  $('startBtn').addEventListener('click', async () => {
+    setupAudio();
+    setSessionType('playback');
+    // 無音を1回鳴らしてiPhoneの音を目覚めさせる
+    const b = ctx.createBuffer(1, 1, ctx.sampleRate);
+    const s = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination); s.start();
+    await resumeAudio();
+    $('start').remove();
+    setStatus('赤いボタンを押している間だけ録音します');
+  });
+
+  // ---- ループ（ブラウザの音の時計で先回りして鳴らす） ----
+  const stepDur = 60 / BPM / 4;
+  let playing = false, nextTime = 0, step = 0, timer = null;
+  const beatDots = [...$('beats').children];
+
+  function scheduler() {
+    while (nextTime < ctx.currentTime + 0.12) {
+      for (const sl of slots) if (PATTERNS[sl.pattern](step)) playSlot(sl, nextTime);
+      if (step % 4 === 0) {
+        const beat = (step / 4) % 4, t = nextTime;
+        setTimeout(() => beatDots.forEach((d, i) => d.classList.toggle('now', i === beat)),
+          Math.max(0, (t - ctx.currentTime) * 1000));
+      }
+      nextTime += stepDur;
+      step = (step + 1) % STEPS;
+    }
+  }
+
+  function playSlot(sl, when) {
+    const src = ctx.createBufferSource();
+    src.buffer = sl.buffer;
+    src.playbackRate.value = Math.pow(2, sl.semi / 12);
+    src.connect(sl.gain);
+    src.start(when);
+    sl.playing.add(src);
+    src.onended = () => sl.playing.delete(src);
+    setTimeout(() => {
+      sl.sw.classList.add('hit');
+      setTimeout(() => sl.sw.classList.remove('hit'), 90);
+    }, Math.max(0, (when - ctx.currentTime) * 1000));
+  }
+
+  function startLoop() {
+    if (playing) return;
+    playing = true; step = 0; nextTime = ctx.currentTime + 0.05;
+    timer = setInterval(scheduler, 25);
+    scheduler();
+    $('play').classList.add('on'); $('play').textContent = '■ とめる';
+  }
+  function stopLoop() {
+    playing = false; clearInterval(timer);
+    for (const sl of slots) for (const s of sl.playing) { try { s.stop(); } catch (e) {} }
+    beatDots.forEach(d => d.classList.remove('now'));
+    $('play').classList.remove('on'); $('play').textContent = '▶ ループ';
+  }
+  $('play').addEventListener('click', async () => {
+    await resumeAudio();
+    playing ? stopLoop() : startLoop();
+  });
+
+  // ---- 録音（雑音消し・エコー消し・自動音量はすべてオフ） ----
+  const recBtn = $('rec');
+  const meterBar = $('meter').firstElementChild;
+  let rec = null;   // { stream, src, proc, mute, chunks, length, t0, timeout }
+
+  async function startRec() {
+    if (rec || !ctx) return;
+    if (slots.length >= MAX_SLOTS) { setStatus(`ループは${MAX_SLOTS}つまでです（✕で消せます）`); return; }
+    rec = { pending: true };
+    recBtn.classList.add('recording');
+    await resumeAudio();
+    // 録っている間はループの音を0にする
+    loopBus.gain.setTargetAtTime(0, ctx.currentTime, 0.02);
+    setSessionType('play-and-record');
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 }
+      });
+    } catch (e) {
+      setStatus('マイクが使えません：' + (e.name || e.message) + '（設定 → Safari → マイク を確認）');
+      endRecUI(); rec = null; return;
+    }
+    if (!rec || !rec.pending) {       // 許可を待つ間に指を離した
+      stream.getTracks().forEach(t => t.stop());
+      endRecUI(); rec = null;
+      setStatus('マイクを許可しました。もう一度、押している間だけ録音します');
+      return;
+    }
+    const src = ctx.createMediaStreamSource(stream);
+    const proc = ctx.createScriptProcessor(2048, 1, 1);
+    const mute = ctx.createGain(); mute.gain.value = 0;
+    const chunks = []; let length = 0;
+    const maxLen = Math.floor(MAX_REC_SEC * ctx.sampleRate);
+    proc.onaudioprocess = e => {
+      const d = e.inputBuffer.getChannelData(0);
+      if (length < maxLen) { chunks.push(new Float32Array(d)); length += d.length; }
+      let pk = 0; for (let i = 0; i < d.length; i++) { const a = Math.abs(d[i]); if (a > pk) pk = a; }
+      meterBar.style.width = Math.min(100, pk * 140) + '%';
+      if (length >= maxLen) stopRec();
+    };
+    src.connect(proc); proc.connect(mute).connect(ctx.destination);
+    rec = { stream, src, proc, mute, chunks, get length() { return length; } };
+    setStatus('録音中… 指を離すと止まります');
+  }
+
+  function endRecUI() {
+    recBtn.classList.remove('recording');
+    meterBar.style.width = '0';
+    setSessionType('playback');
+    if (ctx) loopBus.gain.setTargetAtTime(1, ctx.currentTime + 0.05, 0.03);
+  }
+
+  function stopRec() {
+    if (!rec) return;
+    if (rec.pending) { rec.pending = false; return; }
+    const r = rec; rec = null;
+    r.proc.onaudioprocess = null;
+    try { r.src.disconnect(); r.proc.disconnect(); r.mute.disconnect(); } catch (e) {}
+    r.stream.getTracks().forEach(t => t.stop());   // マイクを離す（音の出先が元に戻る）
+    endRecUI();
+    const all = new Float32Array(r.length);
+    let o = 0; for (const c of r.chunks) { all.set(c.subarray(0, Math.min(c.length, all.length - o)), o); o += c.length; if (o >= all.length) break; }
+    const clip = trimAndNormalize(all, ctx.sampleRate);
+    if (!clip) { setStatus('音が小さすぎたか、短すぎました。もう一度どうぞ'); return; }
+    addSlot(clip);
+  }
+
+  // 音が始まる所から切り出し、終わりの無音も落として、音量をそろえる
+  function trimAndNormalize(data, sr) {
+    let peak = 0; for (let i = 0; i < data.length; i++) { const a = Math.abs(data[i]); if (a > peak) peak = a; }
+    if (peak < 0.01) return null;
+    const th = Math.max(0.02, peak * 0.1);
+    let start = 0; while (start < data.length && Math.abs(data[start]) < th) start++;
+    let end = data.length - 1; while (end > start && Math.abs(data[end]) < peak * 0.02) end--;
+    start = Math.max(0, start - Math.floor(sr * 0.003));   // 頭を3msだけ残す
+    end = Math.min(data.length, end + Math.floor(sr * 0.05));
+    const len = end - start;
+    if (len < sr * 0.02) return null;
+    const gain = 0.9 / peak;
+    const buf = ctx.createBuffer(1, len, sr);
+    const out = buf.getChannelData(0);
+    const fadeIn = Math.floor(sr * 0.002), fadeOut = Math.min(Math.floor(sr * 0.02), len >> 1);
+    for (let i = 0; i < len; i++) {
+      let g = gain;
+      if (i < fadeIn) g *= i / fadeIn;
+      if (i > len - fadeOut) g *= (len - i) / fadeOut;
+      out[i] = data[start + i] * g;
+    }
+    return buf;
+  }
+
+  recBtn.addEventListener('pointerdown', e => { e.preventDefault(); startRec(); });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev =>
+    recBtn.addEventListener(ev, () => stopRec()));
+
+  // ---- ループに登録したカード ----
+  let counter = 0;
+  function addSlot(buffer) {
+    if (slots.length === 0) $('slots').innerHTML = '';
+    counter++;
+    const color = COLORS[(counter - 1) % COLORS.length];
+    const el = document.createElement('div');
+    el.className = 'slot';
+    el.innerHTML = `
+      <div class="sw" style="background:${color}"></div>
+      <div class="name">音 ${counter} <small>${buffer.duration.toFixed(2)}秒</small></div>
+      <div style="display:flex;gap:6px">
+        <select>${Object.keys(PATTERNS).map(p => `<option>${p}</option>`).join('')}</select>
+        <button class="del" style="padding:6px 10px">✕</button>
+      </div>
+      <div class="row">たかさ <input type="range" min="-24" max="12" step="1" value="0"><output>0</output></div>`;
+    const gain = ctx.createGain(); gain.gain.value = 0.9; gain.connect(loopBus);
+    const sl = { buffer, semi: 0, pattern: '4つ打ち', gain, playing: new Set(), el, sw: el.querySelector('.sw') };
+    slots.push(sl);
+
+    const range = el.querySelector('input'), out = el.querySelector('output');
+    range.addEventListener('input', () => {
+      sl.semi = +range.value;
+      out.textContent = (sl.semi > 0 ? '+' : '') + sl.semi;
+      const rate = Math.pow(2, sl.semi / 12);
+      for (const s of sl.playing) s.playbackRate.setTargetAtTime(rate, ctx.currentTime, 0.015);
+    });
+    // スライダーを離したら1回鳴らして確かめる（止まっているとき）
+    range.addEventListener('change', () => { if (!playing) playSlot(sl, ctx.currentTime); });
+    el.querySelector('select').addEventListener('change', e => { sl.pattern = e.target.value; });
+    sl.sw.addEventListener('pointerdown', () => playSlot(sl, ctx.currentTime));
+    el.querySelector('.del').addEventListener('click', () => {
+      for (const s of sl.playing) { try { s.stop(); } catch (e) {} }
+      gain.disconnect();
+      slots.splice(slots.indexOf(sl), 1); el.remove();
+      if (slots.length === 0) $('slots').innerHTML = '<div class="empty">まだ音がありません。</div>';
+    });
+    $('slots').appendChild(el);
+    setStatus(`音 ${counter} をループに入れました。たかさを動かしてみてね`);
+    if (!playing) startLoop();
+  }
+})();
+</script>
+</body>
+</html>
