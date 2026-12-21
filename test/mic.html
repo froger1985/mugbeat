@@ -38,7 +38,9 @@
     background: var(--panel); padding: 12px 14px; font-size: 15px;
   }
   button:disabled { opacity: .35; }
-  #play.on { background: var(--loop); }
+  #play.on, #metro.on { background: var(--loop); }
+  .bar button, .bar span { white-space: nowrap; }
+  #metro { padding: 12px 10px; font-size: 14px; }
   .beats { display: flex; gap: 6px; margin-left: auto; }
   .beats i { width: 12px; height: 12px; border-radius: 50%; background: var(--panel); }
   .beats i.now { background: var(--loop); }
@@ -93,6 +95,7 @@
 
   <div class="bar">
     <button id="play">▶ ループ</button>
+    <button id="metro" class="on">♩ オン</button>
     <span style="font-size:13px;color:var(--sub)">はやさ 90</span>
     <div class="beats" id="beats"><i></i><i></i><i></i><i></i></div>
   </div>
@@ -177,6 +180,7 @@
   function scheduler() {
     while (nextTime < ctx.currentTime + 0.12) {
       for (const sl of slots) if (PATTERNS[sl.pattern](step)) playSlot(sl, nextTime);
+      if (metroOn && step % 4 === 0) click(nextTime, step % 16 === 0);
       if (step % 4 === 0) {
         const beat = (step / 4) % 4, t = nextTime;
         setTimeout(() => beatDots.forEach((d, i) => d.classList.toggle('now', i === beat)),
@@ -186,6 +190,23 @@
       step = (step + 1) % STEPS;
     }
   }
+
+  // メトロノーム：拍ごとに短いクリック。小節の頭だけ高い音
+  let metroOn = true;
+  function click(when, accent) {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.value = accent ? 1600 : 1000;
+    g.gain.setValueAtTime(0.0001, when);
+    g.gain.exponentialRampToValueAtTime(accent ? 0.35 : 0.22, when + 0.002);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + 0.04);
+    o.connect(g).connect(loopBus);   // 録音中はループといっしょに消える
+    o.start(when); o.stop(when + 0.05);
+  }
+  $('metro').addEventListener('click', () => {
+    metroOn = !metroOn;
+    $('metro').classList.toggle('on', metroOn);
+    $('metro').textContent = '♩ ' + (metroOn ? 'オン' : 'オフ');
+  });
 
   function playSlot(sl, when) {
     const src = ctx.createBufferSource();
