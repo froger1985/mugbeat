@@ -64,6 +64,11 @@
       <svg viewBox="0 0 24 24" class="ico"><ellipse cx="12" cy="8" rx="9" ry="3.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 8v8c0 1.9 4 3.5 9 3.5s9-1.6 9-3.5V8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15 2l4 4M9 2 5 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
       <span>たたいて入れる</span>
     </button>
+    <!-- けす：押したままパッドを押さえると、鳴る所から消えていく -->
+    <button id="erase" class="mode erase">
+      <svg viewBox="0 0 24 24" class="ico"><path d="M14.5 4.5l5 5L10 19H5l-2-2 11.5-12.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M9 10l5 5M10 19h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <span>けす</span>
+    </button>
   </section>
 
   <!-- 押している間だけ技 -->
@@ -87,6 +92,21 @@
   </div>
   <p class="sheet-note">タップで試し聞き。「パートへ」でパッドに入れる。録った音はこのiPhoneの中だけに保存されます。</p>
   <div id="cards" class="cards"></div>
+</div>
+
+<!-- 大きいマス目で直す -->
+<div id="editor" class="overlay sheet hidden">
+  <div class="sheet-head">
+    <div class="sheet-title" id="edTitle">なおす</div>
+    <button id="edClose" class="chip">とじる</button>
+  </div>
+  <p class="sheet-note">マスをタップすると、その1打を消したり足したりできます。1マスは16分音符、太い線が1拍です。</p>
+  <div class="ed-grid" id="edGrid"></div>
+  <div class="ed-btns">
+    <button id="edPlay" class="chip">▶ 聞く</button>
+    <button id="edUndo" class="chip">← もどす</button>
+    <button id="edClear" class="chip danger">ぜんぶけす</button>
+  </div>
 </div>
 
 <script src="app.js"></script>

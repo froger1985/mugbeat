@@ -56,7 +56,7 @@ button:disabled { opacity: .35; }
   min-height: 60px;
 }
 .part {
-  display: grid; grid-template-columns: 118px 1fr 30px; gap: 6px; align-items: center;
+  display: grid; grid-template-columns: 118px 1fr 54px; gap: 6px; align-items: center;
   height: 28px; border-radius: 8px; padding: 0 0 0 4px;
   background: transparent;
 }
@@ -109,8 +109,8 @@ button:disabled { opacity: .35; }
 
 /* 音をとる／たたいて入れる */
 .modes { display: flex; gap: 8px; }
-.mode { flex: 1; height: 52px; border-radius: 16px; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 16px; font-weight: 700; }
-.mode .ico { width: 22px; height: 22px; }
+.mode { flex: 1; height: 52px; border-radius: 16px; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 15px; font-weight: 700; white-space: nowrap; }
+.mode .ico { width: 20px; height: 20px; flex: none; }
 .mode.rec { background: var(--rec); color: #fff; }
 .mode.rec.recording { background: #ff7a7e; box-shadow: 0 0 0 4px rgba(229,72,77,.45); }
 .mode.tap { background: var(--panel); color: var(--tap); border: 2px solid var(--tap); }
@@ -173,3 +173,24 @@ button:disabled { opacity: .35; }
 .pop input { flex: 1; -webkit-appearance: none; appearance: none; height: 40px; background: transparent; }
 .pop input::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: #4a4d57; }
 .pop input::-webkit-slider-thumb { -webkit-appearance: none; width: 30px; height: 30px; margin-top: -12px; border-radius: 50%; background: #fff; }
+
+/* けす：録音の赤・入力の緑と混ざらない、白黒 */
+.mode.erase { flex: 0 0 74px; background: var(--panel); color: #d8d8de; border: 2px dashed #8a8c96; flex-direction: column; gap: 1px; font-size: 12px; }
+.mode.erase.held { background: #e8e8ee; color: #15161a; border-style: solid; border-color: #e8e8ee; }
+.pad.erasing { outline: 3px dashed #fff; outline-offset: -3px; filter: grayscale(.6); }
+.part .ed { width: 26px; height: 24px; font-size: 13px; color: var(--sub); background: transparent; visibility: hidden; }
+.part.sel .ed { visibility: visible; }
+.part .acts { display: flex; }
+
+/* 大きいマス目 */
+.ed-grid { display: grid; grid-template-columns: repeat(16, 1fr); gap: 3px; margin: 8px 0 14px; touch-action: none; }
+.ed-grid i { aspect-ratio: 1 / 1.6; border-radius: 6px; background: #30323a; }
+.ed-grid i.beat { background: #3d404b; }
+.ed-grid i.on { background: var(--c); }
+.ed-grid i.now { box-shadow: inset 0 0 0 2px #fff; }
+.ed-grid i:nth-child(16n+1) { margin-left: 0; }
+.ed-grid i.bar1 { margin-left: 4px; }
+.ed-grid .row-gap { grid-column: 1 / -1; height: 6px; }
+.ed-btns { display: flex; gap: 8px; }
+.ed-btns .chip { flex: 1; height: 46px; }
+.chip.danger { color: #ff8a8d; }
