@@ -32,6 +32,11 @@ const SLIDERS = [
   { key: 'nagasa', label: 'ながさ', min: 0.1, max: 1, step: 0.01, fmt: v => Math.round(v * 100) + '%' },
 ];
 
+// メロディとベースは押している間鳴るので、「ながさ」は離したあと消えるまでの秒数（余韻）になる
+const YOIN = { key: 'yoin', label: 'ながさ', min: 0.05, max: 2, step: 0.05, fmt: v => v.toFixed(2) + '秒' };
+const isSustain = p => KEYBOARD_INSTS.includes(p.inst);
+const sliderSpec = (s, p) => (s.key === 'nagasa' && p && isSustain(p)) ? YOIN : s;
+
 // ===================== 状態 =====================
 const state = {
   tempo: 90,
@@ -147,6 +152,7 @@ function createPart(cardId, opts = {}) {
     komori: opts.komori != null ? opts.komori : INSTRUMENTS[inst].komori,
     hibiki: opts.hibiki != null ? opts.hibiki : 0.15,
     nagasa: opts.nagasa != null ? opts.nagasa : 1,
+    yoin: opts.yoin != null ? opts.yoin : 0.3,
     events: opts.events ? opts.events.map(e => ({ ...e })) : [],
   };
   // 音の通り道：フィルター → ブレイク用の消音 → 乾いた音／ひびき
@@ -185,9 +191,96 @@ function applyParams(p, smooth = true) {
 const voices = new Set();   // 鳴っている音 { src, part, base }
 let lastPlayed = null, lastNote = 0;
 
+// 押している間鳴らすための音を作る。
+// 頭はそのまま、後ろの余韻は音量をならし、つなぎ目を重ねて、くり返せる形にする
+function sustainOf(card) {
+  if (card.sus) return card.sus;
+  const d = card.buffer.getChannelData(0), sr = card.buffer.sampleRate, N = d.length;
+  // 音量の移り変わり（前後10ミリ秒の平均）
+  const w = Math.max(1, Math.floor(sr * 0.01));
+  const sum = new Float64Array(N + 1);
+  for (let i = 0; i < N; i++) sum[i + 1] = sum[i] + d[i] * d[i];
+  const level = i => {
+    const a = Math.max(0, i - w), b = Math.min(N, i + w);
+    return Math.sqrt((sum[b] - sum[a]) / (b - a));
+  };
+  let top = 0, topAt = 0;
+  for (let i = 0; i < N; i += 32) { const v = level(i); if (v > top) { top = v; topAt = i; } }
+  // くり返しの始まり：頭の「チン」が落ち着いた所。遅くても真ん中まで
+  let a = Math.min(topAt + Math.floor(sr * 0.03), N >> 1);
+  while (a < (N >> 1) && level(a) > top * 0.35) a += 32;
+  a = Math.max(Math.min(a, N >> 1), Math.min(N >> 2, w));
+  const base = level(a) || 1e-6;
+  // くり返しの終わり：小さくなりすぎる（雑音が目立つ）手前まで
+  const minLen = Math.min(Math.floor(sr * 0.08), Math.floor((N - a) * 0.7));
+  const last = N - Math.min(Math.floor(sr * 0.025), (N - a) >> 2);
+  let b = a + minLen;
+  while (b < last && level(b) > base * 0.1) b += 32;
+  b = Math.min(b, last);
+  const gain = i => Math.min(10, base / Math.max(level(i), 1e-6));
+  const x = Math.min(a, Math.floor((b - a) * 0.45), Math.floor(sr * 0.12));
+  // うねりにくいよう、波の形がいちばん合う所を終わりにする（最大12ミリ秒ずらす）
+  let corr = -1, bestB = b;
+  const shift = Math.min(Math.floor(sr * 0.012), Math.floor((b - a) * 0.1));
+  for (let m = 0; m <= shift; m++) {
+    let xy = 0, xx = 0, yy = 0;
+    for (let k = 0; k < x; k += 3) {
+      const u = d[b - m - x + k], v = d[a - x + k];
+      xy += u * v; xx += u * u; yy += v * v;
+    }
+    const r = xy / (Math.sqrt(xx * yy) || 1);
+    if (r > corr) { corr = r; bestB = b - m; }
+  }
+  b = bestB; corr = Math.max(0, corr);
+  const buffer = ctx.createBuffer(1, b, sr), out = buffer.getChannelData(0);
+  for (let i = 0; i < b; i++) out[i] = i < a ? d[i] : d[i] * gain(i);
+  // 終わりの部分に、始まりの直前の音を重ねていく
+  for (let k = 0; k < x; k++) {
+    const r = (k + 1) / x, i = b - x + k, j = a - x + k;
+    const c = Math.cos(r * Math.PI / 2), q = Math.sin(r * Math.PI / 2);
+    out[i] = (out[i] * c + d[j] * gain(j) * q) / Math.sqrt(1 + 2 * c * q * corr);   // 重なりで大きくなる分を戻す
+  }
+  let pk = 0; for (let i = a; i < b; i++) pk = Math.max(pk, Math.abs(out[i]));
+  if (pk > 0.95) for (let i = a; i < b; i++) out[i] *= 1 - (1 - 0.95 / pk) * Math.min(1, (i - a) / Math.max(1, x));
+  card.sus = { buffer, loopStart: a / sr, loopEnd: b / sr };
+  return card.sus;
+}
+
+// 押している間鳴る音を始める。返ってきた off(時刻) で離す
+function startNote(p, when, opts = {}) {
+  const card = cards.get(p.cardId);
+  if (!card) return null;
+  const note = opts.note || 0, sus = sustainOf(card);
+  const base = Math.pow(2, (p.semi + note) / 12);
+  const src = ctx.createBufferSource(), env = ctx.createGain();
+  src.buffer = sus.buffer;
+  src.loop = true; src.loopStart = sus.loopStart; src.loopEnd = sus.loopEnd;
+  src.playbackRate.value = base * (opts.rateMul || 1);
+  env.gain.setValueAtTime(1, when);
+  src.connect(env).connect(p.filter);
+  src.start(when);
+  const v = { src, part: p, base, note };
+  voices.add(v);
+  src.onended = () => { voices.delete(v); try { env.disconnect(); } catch (e) {} };
+  lastPlayed = p; lastNote = note;
+  visual(when, () => flashPad(p.id, note));
+  return {
+    off(t, release = p.yoin) {
+      env.gain.setValueAtTime(1, t);
+      env.gain.setTargetAtTime(0, t, release / 4);
+      try { src.stop(t + release * 1.4 + 0.02); } catch (e) {}
+    },
+  };
+}
+
 function playPart(p, when, opts = {}) {
   const card = cards.get(p.cardId);
   if (!card) return;
+  if (isSustain(p)) {      // メロディ・ベース：hold 秒だけ押したことにする
+    const n = startNote(p, when, opts);
+    if (n) n.off(when + (opts.hold || 0.25), opts.release);
+    return;
+  }
   const note = opts.note || 0;
   const base = Math.pow(2, (p.semi + note) / 12);
   const rate = base * (opts.rateMul || 1);
@@ -268,13 +361,14 @@ function schedulerBody() {
           visual(t0, () => { renderDots(partById.get(pid)); renderEditor(); });
           continue;
         }
+        if (e.open) continue;                                              // まだ指で押している音
         let t = t0 + (e.pos - step) * dur;
         if (Math.round(e.pos) % 2 === 1) t += state.swing * dur * 0.33;   // はね
         if (e.skipAt != null) {                                            // 叩いた直後の二重鳴りをふせぐ
           const s = e.skipAt; e.skipAt = null;
           if (Math.abs(t - s) < dur * 1.5) continue;
         }
-        playPart(p, t, { rateMul: f, note: e.note || 0 });
+        playPart(p, t, { rateMul: f, note: e.note || 0, hold: (e.len || 1) * dur });
         const col = Math.round(e.pos) % STEPS, pid = p.id;
         visual(t, () => flashDot(pid, col));
       }
@@ -282,8 +376,9 @@ function schedulerBody() {
 
     // れんだ：最後に鳴った音を細かく連打
     if (tricks.renda && tricks.rendaPart && partById.has(tricks.rendaPart.id)) {
-      playPart(tricks.rendaPart, t0, { rateMul: f, note: tricks.rendaNote });
-      if (state.tempo <= 100) playPart(tricks.rendaPart, t0 + dur / 2, { rateMul: f, note: tricks.rendaNote });
+      const o = { rateMul: f, note: tricks.rendaNote, hold: dur * 0.25, release: 0.06 };   // 短く刻む
+      playPart(tricks.rendaPart, t0, o);
+      if (state.tempo <= 100) playPart(tricks.rendaPart, t0 + dur / 2, o);
     }
 
     // メトロノーム
@@ -358,7 +453,7 @@ function flashDot(pid, col) {
 function snapshot() {
   return {
     selected: state.selected,
-    parts: parts.map(p => ({ id: p.id, cardId: p.cardId, inst: p.inst, semi: p.semi, komori: p.komori, hibiki: p.hibiki, nagasa: p.nagasa, on: p.on, events: p.events.map(e => ({ pos: e.pos, note: e.note || 0 })) })),
+    parts: parts.map(p => ({ id: p.id, cardId: p.cardId, inst: p.inst, semi: p.semi, komori: p.komori, hibiki: p.hibiki, nagasa: p.nagasa, yoin: p.yoin, on: p.on, events: p.events.map(e => ({ pos: e.pos, note: e.note || 0, len: e.len || 1 })) })),
   };
 }
 function pushUndo() { undoStack.push(snapshot()); if (undoStack.length > 100) undoStack.shift(); }
@@ -370,7 +465,7 @@ function undo() {
   parts = s.parts.filter(x => cards.has(x.cardId)).map(x => {
     let p = partById.get(x.id);
     if (!p) p = createPart(x.cardId, x);
-    Object.assign(p, { cardId: x.cardId, inst: x.inst, semi: x.semi, komori: x.komori, hibiki: x.hibiki, nagasa: x.nagasa, on: x.on, events: x.events.map(e => ({ ...e })) });
+    Object.assign(p, { cardId: x.cardId, inst: x.inst, semi: x.semi, komori: x.komori, hibiki: x.hibiki, nagasa: x.nagasa, yoin: x.yoin, on: x.on, events: x.events.map(e => ({ ...e })) });
     p.mute.gain.cancelScheduledValues(ctx.currentTime);
     p.mute.gain.setValueAtTime(tricks.break && p.inst !== 'kick' ? 0 : 1, ctx.currentTime);
     applyParams(p);
@@ -387,6 +482,7 @@ let rec = null;
 
 async function startRec() {
   if (rec || !ctx) return;
+  endAllHolds();
   rec = { pending: true };
   $('rec').classList.add('recording');
   await resumeAudio();
@@ -468,7 +564,18 @@ function trimAndNormalize(data, sr) {
   if (peak < 0.01) return null;
   const th = Math.max(0.02, peak * 0.1);
   let start = 0; while (start < data.length && Math.abs(data[start]) < th) start++;
-  let end = data.length - 1; while (end > start && Math.abs(data[end]) < peak * 0.02) end--;
+  // 終わり：余韻を残すため、いちばん大きい所の0.5%まで残す。
+  // ただし部屋の雑音のほうが大きいときは、雑音だけの所は切る（基準は最大でも2%）
+  const win = Math.max(1, Math.floor(sr * 0.01));
+  const rms = [];
+  for (let i = 0; i + win <= data.length; i += win) {
+    let q = 0; for (let k = 0; k < win; k++) q += data[i + k] * data[i + k];
+    rms.push(Math.sqrt(q / win));
+  }
+  const quiet = rms.filter(v => v > 0).reduce((m, v) => Math.min(m, v), Infinity);
+  const endTh = Math.min(peak * 0.02, Math.max(peak * 0.005, quiet * 2));
+  let last = rms.length - 1; while (last > 0 && rms[last] < endTh) last--;
+  let end = Math.max(start, Math.min(data.length - 1, (last + 1) * win));
   start = Math.max(0, start - Math.floor(sr * 0.003));
   end = Math.min(data.length, end + Math.floor(sr * 0.05));
   const len = end - start;
@@ -491,7 +598,10 @@ function analyze(data, sr) {
   let zc = 0;
   for (let i = 1; i < n; i++) if ((data[i - 1] < 0) !== (data[i] < 0)) zc++;
   const freq = Math.max(30, (zc / 2) * (sr / n));
-  const dur = data.length / sr;
+  // 長さは、余韻をのぞいた「はっきり聞こえる所」で見る
+  let pk = 0; for (let i = 0; i < data.length; i++) pk = Math.max(pk, Math.abs(data[i]));
+  let e = data.length - 1; while (e > 0 && Math.abs(data[e]) < pk * 0.02) e--;
+  const dur = e / sr;
   let inst;
   if (freq < 200) inst = dur < 0.45 ? 'kick' : 'bass';
   else if (freq < 1200) inst = 'melody';
@@ -674,14 +784,23 @@ function hitPad(p, note = null) {
     if (!state.playing) toast('▶で鳴らしながら、けす＋パッドを押さえてね', 2200);
     return;
   }
-  if (state.selected !== p.id) selectPart(p.id);
+  if (state.selected !== p.id) {
+    // 押している最中のパッドを作り直すと、離したことに気づけないので、見た目だけ変える
+    state.selected = p.id;
+    renderParts(); renderSliders(); renderKbBtn();
+    document.querySelectorAll('#pads .pad').forEach(x => x.classList.toggle('sel', x.dataset.id === p.id));
+  }
   const now = ctx.currentTime;
   const n = note || 0;
-  playPart(p, now, { note: n });
-  if (!state.tapMode || !state.playing) return;
+  let hold = null;
+  if (isSustain(p)) {
+    const voice = startNote(p, now, { note: n });
+    if (voice) { hold = { voice, now, event: null, part: p }; holds.add(hold); }
+  } else playPart(p, now, { note: n });
+  if (!state.tapMode || !state.playing) return hold;
   // 聞こえている位置に記録する（出力の遅れを差し引く）
   const raw = posAt(now - outLatency());
-  if (raw == null) return;
+  if (raw == null) return hold;
   const target = Math.round(raw);
   let d = target - raw;
   let pos = raw + d * state.quant;                       // 寄せる強さ
@@ -692,10 +811,49 @@ function hitPad(p, note = null) {
     const diff = Math.abs(e.pos - pos);
     return Math.min(diff, STEPS - diff) < 0.3;
   });
-  if (near) return;
+  if (near) return hold;
   pushUndo();
-  p.events.push({ pos, note: n, skipAt: now });
+  const ev = { pos, note: n, len: 1, skipAt: now };
+  if (hold) { ev.open = true; hold.event = ev; }
+  p.events.push(ev);
   renderDots(p);
+  return hold;
+}
+
+// 指を離した：音を消し始め、押していた長さを記録する
+const holds = new Set();
+function endHold(h) {
+  if (!h || !holds.delete(h)) return;
+  const now = ctx.currentTime;
+  h.voice.off(Math.max(now, h.now + 0.03));
+  const e = h.event;
+  if (!e) return;
+  const raw = (now - h.now) / stepDur();
+  const snapped = Math.max(1, Math.round(raw));
+  e.len = clamp(raw + (snapped - raw) * state.quant, 0.5, STEPS);
+  delete e.open;
+  renderEditor();
+}
+function endAllHolds() { for (const h of [...holds]) endHold(h); }
+document.addEventListener('visibilitychange', () => { if (document.hidden) endAllHolds(); });
+window.addEventListener('blur', endAllHolds);
+
+// パッド1枚に、押す・離すをつなぐ
+function bindPad(el, p, note) {
+  const key = p.id + ':' + (note == null ? 'all' : note);
+  let hold = null;
+  el.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    endHold(hold);
+    hold = hitPad(p, note) || null;
+    el.classList.toggle('down', !!hold);
+    if (eraseOn) el.classList.add('erasing');
+  });
+  const release = () => {
+    endHold(hold); hold = null;
+    heldPads.delete(key); el.classList.remove('erasing', 'down');
+  };
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => el.addEventListener(ev, release));
 }
 
 // ===================== 技 =====================
@@ -840,6 +998,12 @@ function openEditor(p) {
   $('editor').classList.remove('hidden');
 }
 function closeEditor() { edPart = null; $('editor').classList.add('hidden'); }
+// 長い音が続いているマス（始まりのマスはのぞく）
+function coveredSteps(p, e) {
+  if (!isSustain(p)) return [];
+  const a = Math.round(e.pos), n = Math.min(STEPS - 1, Math.round(e.len || 1) - 1);
+  return Array.from({ length: Math.max(0, n) }, (_, k) => (a + 1 + k) % STEPS);
+}
 function renderEditor() {
   if (!edPart) return;
   if (!parts.includes(edPart)) { closeEditor(); return; }
@@ -849,10 +1013,12 @@ function renderEditor() {
     if (!at.has(i)) at.set(i, []);
     at.get(i).push(e.note || 0);
   }
+  const tails = new Set(edPart.events.flatMap(e => coveredSteps(edPart, e)));
   const showNotes = KEYBOARD_INSTS.includes(edPart.inst) || edPart.events.some(e => e.note);
   $('edGrid').querySelectorAll('i').forEach(c => {
     const notes = at.get(+c.dataset.i);
     c.classList.toggle('on', !!notes);
+    c.classList.toggle('tail', !notes && tails.has(+c.dataset.i));       // 長い音の続き
     // 高さは見えるだけ（上が高い音）
     c.textContent = showNotes && notes ? [...new Set(notes)].sort((a, b) => b - a).map(n => KEY_NAMES[KEYS.indexOf(n)] || '•').join('\n') : '';
   });
@@ -861,7 +1027,8 @@ function renderEditor() {
 function toggleStep(i) {
   const p = edPart; if (!p) return;
   pushUndo();
-  const hit = p.events.filter(e => Math.round(e.pos) % STEPS === i);
+  let hit = p.events.filter(e => Math.round(e.pos) % STEPS === i);
+  if (!hit.length) hit = p.events.filter(e => coveredSteps(p, e).includes(i));   // 続きのマスでも消せる
   if (hit.length) p.events = p.events.filter(e => !hit.includes(e));
   else if (KEYBOARD_INSTS.includes(p.inst)) { undoStack.pop(); toast('メロディとベースは、鍵盤で叩いて入れてね', 1800); return; }
   else { p.events.push({ pos: i, note: 0 }); if (!state.playing) playPart(p, ctx.currentTime + 0.01); }
@@ -895,8 +1062,10 @@ function buildSliders() {
     const track = el.querySelector('.track');
     sliderEls[s.key] = { el, track, fill: el.querySelector('.fill'), val: el.querySelector('.val'), zero: el.querySelector('.zero'), s };
     let active = false;
+    const baseKey = s.key;
     const setFromY = y => {
       const p = partById.get(state.selected); if (!p) return;
+      const s = sliderSpec(sliderEls[baseKey].s, p);
       const r = track.getBoundingClientRect();
       const ratio = clamp(1 - (y - r.top) / r.height, 0, 1);
       let v = s.min + ratio * (s.max - s.min);
@@ -905,7 +1074,7 @@ function buildSliders() {
       if (v === p[s.key]) return;
       p[s.key] = v;
       applyParams(p);
-      drawSlider(s.key, p);
+      drawSlider(baseKey, p);
     };
     track.addEventListener('pointerdown', e => {
       if (!partById.get(state.selected)) return;
@@ -926,8 +1095,8 @@ function buildSliders() {
   }
 }
 function drawSlider(key, p) {
-  const o = sliderEls[key], s = o.s;
-  const v = p ? p[key] : s.min;
+  const o = sliderEls[key], s = sliderSpec(o.s, p);
+  const v = p ? p[s.key] : s.min;
   const ratio = (v - s.min) / (s.max - s.min);
   const c = p ? INSTRUMENTS[p.inst].color : '#555';
   o.el.style.setProperty('--c', c);
@@ -949,6 +1118,7 @@ function renderSliders() {
 
 // ---- パッド ----
 function renderPads() {
+  endAllHolds();
   const box = $('pads');
   box.innerHTML = '';
   box.classList.toggle('keys', state.keyboard);
@@ -961,9 +1131,7 @@ function renderPads() {
       el.dataset.id = p.id; el.dataset.note = KEYS[k];
       el.style.setProperty('--c', INSTRUMENTS[p.inst].color);
       el.innerHTML = `<span class="kn">${KEY_NAMES[k]}</span>`;
-      el.addEventListener('pointerdown', e => { e.preventDefault(); hitPad(p, KEYS[k]); if (eraseOn) el.classList.add('erasing'); });
-      const release = () => { heldPads.delete(p.id + ':' + KEYS[k]); el.classList.remove('erasing'); };
-      el.addEventListener('pointerup', release); el.addEventListener('pointercancel', release); el.addEventListener('pointerleave', release);
+      bindPad(el, p, KEYS[k]);
       box.appendChild(el);
     }
     return;
@@ -981,9 +1149,7 @@ function renderPads() {
     el.style.setProperty('--c', INSTRUMENTS[p.inst].color);
     const cn = cards.get(p.cardId);
     el.innerHTML = `<span class="pn">${cn && !cn.builtin ? cn.name : ''}</span><span>${INSTRUMENTS[p.inst].name}</span>`;
-    el.addEventListener('pointerdown', e => { e.preventDefault(); hitPad(p); if (eraseOn) el.classList.add('erasing'); });
-    const release = () => { heldPads.delete(p.id + ':all'); el.classList.remove('erasing'); };
-    el.addEventListener('pointerup', release); el.addEventListener('pointercancel', release); el.addEventListener('pointerleave', release);
+    bindPad(el, p, null);
     box.appendChild(el);
   }
 }
@@ -1130,5 +1296,5 @@ $('startBtn').addEventListener('click', async () => {
 });
 
 // テスト用の入口（画面には出ない）
-window.__mug = { state, get parts() { return parts; }, cards, addCard: (d, sr) => addCard(d, sr), createPart, renderAll, get ctx() { return ctx; }, posAt };
+window.__mug = { sustainOf, trimAndNormalize, analyze, voices, state, get parts() { return parts; }, cards, addCard: (d, sr) => addCard(d, sr), createPart, renderAll, get ctx() { return ctx; }, posAt };
 })();

@@ -209,3 +209,7 @@ button:disabled { opacity: .35; }
 .pad.key .kn { font-size: 24px; color: rgba(0,0,0,.7); }
 .pad.key.hit { filter: brightness(1.4); }
 .ed-grid i { display: flex; align-items: center; justify-content: center; font-size: 9px; line-height: 1.05; white-space: pre; color: rgba(0,0,0,.75); font-style: normal; font-weight: 700; }
+
+/* 押している間鳴る音 */
+.ed-grid i.tail { background: color-mix(in srgb, var(--c) 40%, #30323a); }
+.pad.down { outline: 3px solid #fff; outline-offset: -3px; }
