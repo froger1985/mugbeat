@@ -345,5 +345,5 @@ function renderSong(song, onStep) {
   for (const k in stems) scale(stems[k], g);
   return { stems, n: N, sd, kicks };
 }
-root.DSP = { INST, D, SR, SVF, Stem, Room, midi, hz, parse, renderSong, loud, scale, duck, delayFx, clamp, at: (song, s) => { const i = Math.floor(s); return (s + (i % 2 ? song.sw || 0 : 0)) * 60 / song.bpm / 4; } };
+root.DSP = { INST, D, wide, tilt, warm, clamp01: v => clamp(v, 0, 1), SR, SVF, Stem, Room, midi, hz, parse, renderSong, loud, scale, duck, delayFx, clamp, at: (song, s) => { const i = Math.floor(s); return (s + (i % 2 ? song.sw || 0 : 0)) * 60 / song.bpm / 4; } };
 })(typeof self !== 'undefined' ? self : globalThis);

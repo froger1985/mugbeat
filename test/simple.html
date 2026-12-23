@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#15161a">
+<title>Mugbeat 1小節だけの曲</title>
+<style>
+  :root { --bg: #15161a; --panel: #23252c; --panel2: #2f323b; --text: #f2f2f2; --sub: #a3a5ae; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font-family: -apple-system, "Hiragino Sans", sans-serif; touch-action: manipulation; }
+  body { padding: calc(env(safe-area-inset-top) + 12px) 14px calc(env(safe-area-inset-bottom) + 24px); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  button { font: inherit; color: var(--text); border: 0; background: var(--panel); border-radius: 12px; padding: 0; touch-action: manipulation; }
+  .songs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: 12px; }
+  .songs button { height: 46px; font-size: 11px; line-height: 1.25; padding: 2px; position: relative; border: 2px solid transparent; font-weight: 700; }
+  .songs button.on { border-color: #ffd84d; background: #453f22; }
+  .songs button.wait { animation: w .4s infinite alternate; } @keyframes w { to { opacity: .4; } }
+  .songs i { position: absolute; top: -4px; right: 1px; font-style: normal; color: #ffd84d; font-size: 13px; }
+
+  .ctl { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+  #play { width: 64px; height: 48px; font-size: 20px; background: #f2f2f2; color: #15161a; flex: none; }
+  .chords { flex: 1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+  .chords span { height: 48px; border-radius: 10px; background: var(--panel); display: flex; align-items: center; justify-content: center; font-size: 14px; color: var(--sub); }
+  .chords span.on { background: #ffd84d; color: #15161a; font-weight: 700; }
+
+  .track { margin-bottom: 9px; }
+  .track.off .cells { opacity: .25; }
+  .th { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; color: var(--c); height: 30px; }
+  .th button { height: 26px; padding: 0 12px; font-size: 12px; background: var(--c); color: #15161a; font-weight: 700; }
+  .track.off .th button { background: var(--panel2); color: var(--sub); }
+  .th small { font-weight: 400; color: var(--sub); font-size: 11px; }
+  .cells { display: grid; grid-template-columns: repeat(16, 1fr); gap: 2px; touch-action: none; }
+  .cell { height: 50px; border-radius: 5px; background: #2a2c34; position: relative; overflow: hidden; font-size: 9px; display: flex; align-items: center; justify-content: center; text-align: center; line-height: 1.1; color: #15161a; font-weight: 700; }
+  .cell.b { background: #3a3d48; }
+  .cell.now { box-shadow: inset 0 0 0 2px #fff; }
+  .cell u { position: absolute; left: 0; right: 0; text-decoration: none; background: var(--c); border-radius: 4px; display: flex; align-items: center; justify-content: center; }
+  .cell u.q { opacity: .5; } .cell u.tail { opacity: .4; }
+
+  .row { display: flex; gap: 8px; margin: 10px 0; }
+  .row button { flex: 1; height: 46px; font-size: 13px; font-weight: 700; border: 2px solid transparent; }
+  #bed.on { background: #2f5c4a; border-color: #3dd68c; }
+  .rate button.on { border-color: #ffd84d; color: #ffd84d; }
+  .tempo { display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--sub); }
+  .tempo input { flex: 1; height: 40px; accent-color: #ffd84d; } .tempo b { width: 2.4em; text-align: right; color: var(--text); font-size: 17px; }
+  #copy { width: 100%; height: 46px; background: #3b6ee8; font-weight: 700; font-size: 14px; }
+  .lead { font-size: 12px; color: var(--sub); line-height: 1.6; margin: 0 0 10px; }
+  #start { position: fixed; inset: 0; background: var(--bg); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; text-align: center; padding: 24px; z-index: 5; }
+  #start button { font-size: 22px; font-weight: 700; padding: 20px 30px; background: #ffd84d; color: #15161a; border-radius: 20px; }
+  #start p { margin: 0; color: var(--sub); font-size: 14px; line-height: 1.7; }
+  #toast { position: fixed; left: 50%; top: calc(env(safe-area-inset-top) + 16px); transform: translateX(-50%); background: #3a3d47; padding: 10px 16px; border-radius: 12px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 9; width: max-content; max-width: 90vw; }
+  #toast.show { opacity: 1; }
+  textarea { width: 100%; height: 90px; font: 13px/1.5 sans-serif; border-radius: 12px; border: 0; padding: 10px; user-select: text; -webkit-user-select: text; }
+</style>
+</head>
+<body>
+<div class="songs" id="songs"></div>
+<div class="ctl"><button id="play" aria-label="再生">▶</button><div class="chords" id="chords"></div></div>
+<div id="tracks"></div>
+<div class="row"><button id="bed">＋和音の下地</button><button id="reset">はじめに戻す</button></div>
+<div class="tempo">はやさ<input type="range" id="tempo" min="60" max="200"><b id="bpm"></b></div>
+<div class="row rate" id="rate"></div>
+<p class="lead">マスをタップすると、音を足したり消したりできます。リズムはタップするたびに音が変わります。ベースとメロディは、マスを押したまま上下に動かすと高さが変わります。黄色い数字の所で、コードが自動で変わります。</p>
+<button id="copy">結果をコピー</button>
+
+<div id="start"><p>1小節・4パートだけの曲</p><button id="go">タップしてはじめる</button><p>音が出ないときは、<br>マナーモードを切ってね</p></div>
+<div id="toast"></div>
+
+<script src="../songs/dsp.js?v=3"></script>
+<script src="../songs/simple.js?v=3"></script>
+<script>
+(() => {
+'use strict';
+const V = '?v=3', $ = id => document.getElementById(id), clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const { fit, under, read, strong, drumsOf, deg, undeg } = SIMPLEKIT;
+const KANA = ['ド', 'レ', 'ミ', 'ファ', 'ソ', 'ラ', 'シ'], NEXT = { r1: ['.', 'K', 'S', 'B', 's'], r2: ['.', 'H', 'O', 'P', 'h'] };
+const COLOR = { K: '#ff9f43', S: '#ffd84d', H: '#4cc9f0', O: '#7fe3ff', P: '#c9d3e6' };
+const TRACKS = [['r1', 'リズム1', '#ff9f43', 'ドンとタン'], ['r2', 'リズム2', '#4cc9f0', 'チキチキ'], ['bass', 'ベース', '#a970ff', ''], ['lead', 'メロディ', '#ff7eb6', '']];
+let rate = {}; try { rate = JSON.parse(localStorage.getItem('mug-simple') || '{}'); } catch (e) {}
+let ctx, out, verb, worker, song = null, kit = null, playing = false, timer = 0, nextT = 0, step = 0, bar = 0, want = null, G = null, bpm = 120, bedOn = false, tId = 0;
+const kits = new Map(), work = new Map(), off = new Set(), vis = [];
+const toast = t => { $('toast').textContent = t; $('toast').classList.add('show'); clearTimeout(tId); tId = setTimeout(() => $('toast').classList.remove('show'), 2000); };
+const fresh = g => ({ r1: [...g.r1], r2: [...g.r2], bass: read(g.bass), lead: read(g.lead) });
+
+// ---- 曲を選ぶ ----
+SIMPLE.forEach(g => { const b = document.createElement('button'); b.dataset.id = g.id; b.innerHTML = `${g.name}<i></i>`; b.addEventListener('click', () => choose(g.id)); $('songs').appendChild(b); });
+const btn = id => document.querySelector(`#songs [data-id=${id}]`);
+const marks = () => SIMPLE.forEach(g => { btn(g.id).querySelector('i').textContent = rate[g.id] || ''; });
+function choose(id) { resume(); want = id; if (kits.has(id)) return use(id); btn(id).classList.add('wait'); worker.postMessage({ id }); }
+function onKit(e) {
+  const d = e.data, k = { gain: d.gain, rel: d.rel };
+  for (const g in d.kit) { k[g] = {}; for (const n in d.kit[g]) { const [l, r] = d.kit[g][n], b = ctx.createBuffer(2, l.length, 44100); b.copyToChannel(l, 0); b.copyToChannel(r, 1); k[g][n] = b; } }
+  kits.set(d.id, k); btn(d.id).classList.remove('wait'); if (kits.size > 4) for (const x of kits.keys()) if (x !== want && (!song || x !== song.id)) { kits.delete(x); break; }
+  if (want === d.id) use(d.id);
+}
+function use(id) {
+  song = SIMPLE.find(g => g.id === id); kit = kits.get(id); if (!work.has(id)) work.set(id, fresh(song)); bpm = song.bpm; off.clear();
+  graph(); step = 0; bar = 0; if (playing) nextT = ctx.currentTime + 0.06; else start(); draw();
+}
+
+// ---- 音の通り道 ----
+function graph() {
+  if (G) { const o = G; o.all.gain.setTargetAtTime(0, ctx.currentTime, 0.02); setTimeout(() => o.all.disconnect(), 4000); setTimeout(() => o.src.forEach(s => { try { s.stop(); } catch (e) {} }), 200); }
+  const node = v => { const g = ctx.createGain(); g.gain.value = v; return g; }, gn = kit.gain;
+  G = { all: node(1), src: new Set() }; G.all.connect(out);
+  const ir = ctx.createBuffer(2, ctx.sampleRate * (song.room || 1.5) | 0, ctx.sampleRate); for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); let z = 0; for (let i = 0; i < d.length; i++) { const x = i / d.length; z += ((Math.random() * 2 - 1) - z) * (0.75 - 0.5 * x); d[i] = z * Math.pow(1 - x, 2.6) * Math.min(1, i / 200); } }
+  const conv = ctx.createConvolver(), wet = node(0.9), low = ctx.createBiquadFilter(); conv.buffer = ir; low.type = 'highpass'; low.frequency.value = 220; G.send = node(1); G.send.connect(low).connect(conv).connect(wet).connect(G.all);
+  const warm = ctx.createWaveShaper(), cv = new Float32Array(1025); for (let i = 0; i < 1025; i++) { const x = i / 512 - 1; cv[i] = Math.tanh(x * 1.5) / 1.18; } warm.curve = cv; warm.connect(G.all);
+  for (const [k] of TRACKS.concat([['bed']])) { const v = node(gn[k]), m = node(k === 'bed' && !bedOn ? 0 : 1), d = node(1); v.connect(m).connect(d); d.connect(k === 'r1' ? warm : G.all); G[k] = { in: v, mute: m, duck: d }; }
+  const sd = (k, a) => { const s = node(a); G[k].duck.connect(s).connect(G.send); }; sd('lead', song.send); sd('bed', Math.min(0.5, song.send)); sd('r1', 0.06); sd('r2', 0.1);
+  if (song.dly) { const L = ctx.createDelay(4), f = node(song.dly[1]), w = node(song.dly[2]), t = ctx.createBiquadFilter(); t.type = 'lowpass'; t.frequency.value = 3200; G.delay = L; L.delayTime.value = song.dly[0] * 15 / bpm; G.lead.duck.connect(L).connect(t).connect(w).connect(G.all); t.connect(f).connect(L); const s2 = node(song.send * 0.6); w.connect(s2).connect(G.send); }
+}
+function hit(buf, to, t, v, dur, r) {
+  if (!buf) return; const s = ctx.createBufferSource(), g = ctx.createGain(); s.buffer = buf; g.gain.setValueAtTime(v, t); s.connect(g).connect(G[to].in); s.start(t);
+  if (dur != null) { g.gain.setTargetAtTime(0, t + dur, r / 4); s.stop(t + dur + r * 1.5 + 0.02); }
+  const own = G; own.src.add(s); s.onended = () => { own.src.delete(s); g.disconnect(); };
+}
+function duck(t, sd) { const rel = Math.min(0.3, sd * 3.4); for (const [k, a] of [['bass', 1], ['bed', 1], ['lead', 0.55]]) { const d = song.duck * a; if (!d) continue; const g = G[k].duck.gain; g.cancelScheduledValues(t); g.setValueAtTime(1, t); g.linearRampToValueAtTime(1 - d, t + 0.004); g.linearRampToValueAtTime(1 - d * 0.35, t + rel * 0.45); g.linearRampToValueAtTime(1, t + rel); } }
+
+// ---- くり返し ----
+function tick() {
+  while (nextT < ctx.currentTime + 0.12) {
+    const sd = 15 / bpm, t = nextT + (step % 2 ? (song.sw || 0) * sd : 0), w = work.get(song.id), ch = song.ch[bar % 4], from = song.ch[0], jit = () => song.raw ? 0 : Math.random() * 0.004, vel = () => song.raw ? 1 : 0.93 + Math.random() * 0.14;
+    let r1 = w.r1[step]; const f = (song.f1 || '')[step];                                      // 8小節目（と4小節目の終わり）に、自動でおかずを入れる
+    if (f && f !== '.' && (bar === 7 || (bar === 3 && step >= 12)) && w.r1.some(c => c !== '.')) r1 = r1 === 'K' && f.toUpperCase() === 'S' ? 'B' : f;
+    for (const [c, v] of drumsOf(r1)) { hit(kit.drums[c], 'r1', c === 'K' ? t : t + jit(), v * vel()); if (c === 'K' && v > 0.6 && !off.has('r1')) duck(t, sd); }
+    for (const [c, v] of drumsOf(w.r2[step])) hit(kit.drums[c], 'r2', t + jit(), v * vel());
+    for (const e of w.bass) if (e.pos === step) hit(kit.bass[fit(e.m, from, ch, 'follow') + e.v], 'bass', t, vel(), e.len * sd * 0.9, kit.rel.bass);
+    for (const e of w.lead) if (e.pos === step) {
+      const m = fit(e.m, from, ch, song.fit, strong(e)); hit(kit.lead[m + e.v], 'lead', t, vel(), e.len * sd * 0.92, kit.rel.lead);
+      if (song.thick && e.len >= 1) for (const u of under(m, ch)) hit(kit.lead[u + e.v], 'lead', t, song.thick, e.len * sd * 0.92, kit.rel.lead);
+    }
+    if (kit.halo[ch] && step === 0) hit(kit.halo[ch], 'lead', t, 0.5, 16 * sd, 1.2);
+    const b = song.bed[2][step]; if (b !== '.') hit(kit.bed[ch], 'bed', t, b === 'x' ? 1 : b === 'o' ? 0.7 : 0.45, song.bed[3] * sd, 0.15);
+    vis.push([t, step, bar]); nextT += sd; if (++step === 16) { step = 0; bar = (bar + 1) % 8; }
+  }
+}
+function start() { if (playing || !song) return; resume(); playing = true; step = 0; bar = 0; nextT = ctx.currentTime + 0.06; timer = setInterval(tick, 25); tick(); $('play').textContent = '■'; }
+function stop() { playing = false; clearInterval(timer); vis.length = 0; for (const s of G.src) { try { s.stop(); } catch (e) {} } $('play').textContent = '▶'; document.querySelectorAll('.now').forEach(x => x.classList.remove('now')); }
+(function frame() { while (vis.length && vis[0][0] <= ctx.currentTime) { const [, s, b] = vis.shift(); document.querySelectorAll('.cell.now').forEach(x => x.classList.remove('now')); document.querySelectorAll(`.cell[data-i="${s}"]`).forEach(x => x.classList.add('now')); [...$('chords').children].forEach((x, i) => x.classList.toggle('on', i === b % 4)); } requestAnimationFrame(frame); })();
+
+// ---- マス目 ----
+TRACKS.forEach(([k, name, c, sub]) => {
+  const d = document.createElement('div'); d.className = 'track'; d.dataset.k = k; d.style.setProperty('--c', c);
+  d.innerHTML = `<div class="th"><button>${name}</button><small>${sub}</small></div><div class="cells">${Array.from({ length: 16 }, (_, i) => `<div class="cell${i % 4 ? '' : ' b'}" data-i="${i}"></div>`).join('')}</div>`;
+  d.querySelector('button').addEventListener('click', () => { if (!song) return; off.has(k) ? off.delete(k) : off.add(k); G[k].mute.gain.setTargetAtTime(off.has(k) ? 0 : 1, ctx.currentTime, 0.01); draw(); });
+  d.querySelectorAll('.cell').forEach((el, i) => bind(el, k, i)); $('tracks').appendChild(d);
+});
+const at = (l, i) => l.find(e => e.pos === i) || l.find(e => i > e.pos && i < e.pos + e.len);
+function bind(el, k, i) {
+  let id = null, y0 = 0, e = null, added = false, moved = false, d0 = 0;
+  el.addEventListener('pointerdown', ev => {
+    if (!song || id != null) return; ev.preventDefault(); resume(); const w = work.get(song.id);
+    if (k[0] === 'r') { const n = NEXT[k], c = n[(n.indexOf(n.includes(w[k][i]) ? w[k][i] : '.') + 1) % n.length]; w[k][i] = c; for (const [x, v] of drumsOf(c)) if (!playing) hit(kit.drums[x], k, ctx.currentTime, v); draw(); return; }
+    id = ev.pointerId; try { el.setPointerCapture(id); } catch (_) {} y0 = ev.clientY; moved = false; e = w[k].find(x => x.pos === i); added = !e;
+    if (!e) {                                                               // 空きマス：ひとつ前の音と同じ高さで足す
+      const over = at(w[k], i); if (over) over.len = i - over.pos;
+      const near = [...w[k]].sort((a, b) => ((i - a.pos + 16) % 16) - ((i - b.pos + 16) % 16))[0]; e = { pos: i, m: near ? near.m : read(song[k])[0].m, len: 1, v: near ? near.v : read(song[k])[0].v }; w[k].push(e);
+    }
+    d0 = deg(e.m); say(k, e); draw();
+  });
+  el.addEventListener('pointermove', ev => {
+    if (ev.pointerId !== id || !e) return; const n = Math.round((y0 - ev.clientY) / 13), m = undeg(d0 + n); if (n) moved = true;
+    if (m !== e.m && kit[k][m + e.v]) { e.m = m; say(k, e); draw(); }
+  });
+  const up = ev => { if (ev.pointerId !== id) return; id = null; if (!added && !moved) { const w = work.get(song.id); w[k] = w[k].filter(x => x !== e); draw(); } };
+  el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+}
+const say = (k, e) => { if (!playing) hit(kit[k][e.m + e.v], k, ctx.currentTime, 0.9, 0.18, 0.1); };
+function draw() {
+  document.querySelectorAll('#songs button').forEach(b => b.classList.toggle('on', !!song && b.dataset.id === song.id)); if (!song) return;
+  const w = work.get(song.id); $('chords').innerHTML = song.ch.map((_, i) => `<span>${i + 1}</span>`).join('');
+  $('tempo').value = bpm; $('bpm').textContent = bpm; $('bed').classList.toggle('on', bedOn); document.querySelectorAll('#rate button').forEach(b => b.classList.toggle('on', rate[song.id] === b.dataset.k));
+  for (const [k] of TRACKS) {
+    const t = document.querySelector(`.track[data-k=${k}]`), cs = t.querySelectorAll('.cell'); t.classList.toggle('off', off.has(k));
+    if (k[0] === 'r') cs.forEach((c, i) => { const h = drumsOf(w[k][i]); c.innerHTML = h.map(([x, v], n) => `<u class="${v < 0.6 ? 'q' : ''}" style="background:${COLOR[x.toUpperCase()]};top:${h.length > 1 ? n * 50 : 0}%;bottom:${h.length > 1 ? 50 - n * 50 : 0}%"></u>`).join(''); });
+    else { const all = w[k].map(e => deg(e.m)), lo = Math.min(...all, 99) - 1, hi = Math.max(...all, 0) + 1, H = 20;
+      cs.forEach((c, i) => { const e = at(w[k], i); if (!e) { c.innerHTML = ''; return; } const y = (hi - deg(e.m)) / Math.max(1, hi - lo) * (50 - H); c.innerHTML = `<u class="${e.pos === i ? '' : 'tail'}" style="top:${y}px;height:${H}px">${e.pos === i ? KANA[deg(e.m) % 7] : ''}</u>`; }); }
+  }
+}
+
+// ---- ボタン ----
+[['◎', '◎ かっこいい'], ['○', '○ まあまあ'], ['✕', '✕ いまいち']].forEach(([k, t]) => { const b = document.createElement('button'); b.textContent = t; b.dataset.k = k; b.addEventListener('click', () => { if (!song) return toast('先に曲を選んでね'); rate[song.id] = rate[song.id] === k ? undefined : k; try { localStorage.setItem('mug-simple', JSON.stringify(rate)); } catch (e) {} marks(); draw(); }); $('rate').appendChild(b); });
+$('play').addEventListener('click', () => playing ? stop() : song ? start() : choose(SIMPLE[0].id));
+$('bed').addEventListener('click', () => { bedOn = !bedOn; if (G) G.bed.mute.gain.setTargetAtTime(bedOn ? 1 : 0, ctx.currentTime, 0.02); draw(); });
+$('reset').addEventListener('click', () => { if (!song) return; work.set(song.id, fresh(song)); bpm = song.bpm; setTempo(bpm); draw(); });
+const setTempo = v => { bpm = v; $('bpm').textContent = v; if (G && G.delay) G.delay.delayTime.setTargetAtTime(song.dly[0] * 15 / v, ctx.currentTime, 0.05); };
+$('tempo').addEventListener('input', e => setTempo(+e.target.value));
+$('copy').addEventListener('click', async () => { const text = '1小節版の結果\n' + SIMPLE.map(g => g.name + (rate[g.id] || '―')).join('、'); try { await navigator.clipboard.writeText(text); toast('コピーしました。チャットに貼ってね'); } catch (e) { let a = document.querySelector('textarea'); if (!a) { a = document.createElement('textarea'); $('copy').before(a); } a.value = text; a.select(); toast('長押しでコピーしてね'); } });
+
+const resume = async () => { if (ctx && ctx.state !== 'running') { try { await ctx.resume(); } catch (e) {} } };
+document.addEventListener('visibilitychange', () => { if (!document.hidden) resume(); });
+document.addEventListener('touchend', resume, { passive: true });
+$('go').addEventListener('click', async () => {
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+  ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+  out = ctx.createGain(); out.gain.value = 0.8; const lim = ctx.createDynamicsCompressor(), top = ctx.createWaveShaper(), c = new Float32Array(2049);      // 音量の上限
+  lim.threshold.value = -2; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.1;
+  for (let i = 0; i < 2049; i++) { const x = i / 1024 - 1, a = Math.abs(x); c[i] = Math.sign(x) * (a < 0.8 ? a : 0.8 + 0.15 * Math.tanh((a - 0.8) / 0.15)); }
+  top.curve = c; out.connect(lim).connect(top).connect(ctx.destination);
+  worker = new Worker('../songs/kit-worker.js' + V); worker.onmessage = onKit; worker.onerror = e => toast('作れませんでした：' + (e.message || ''));
+  await resume(); $('start').remove(); choose(SIMPLE[0].id);
+});
+marks();
+window.__s = { get ctx() { return ctx; }, top: () => out, work, get song() { return song; }, get playing() { return playing; }, get kit() { return kit; }, get G() { return G; }, get bar() { return bar; } };
+})();
+</script>
+</body>
+</html>
