@@ -27,6 +27,13 @@ iPhoneのブラウザで動くWebアプリ。子供といっしょに遊べる�
 - 「音をとる」と「たたいて入れる」は、名前・アイコン・色を完全に分ける
 - 既存の曲・ゲーム・キャラクターをそのまま再現しない
 
+## 報告のしかた
+
+- 改修が終わったら、毎回かならず確認用のURLを伝える
+  - 音だけ版：https://froger1985.github.io/mugbeat/proto/
+  - マイクのテスト：https://froger1985.github.io/mugbeat/test/mic.html
+  - 入口：https://froger1985.github.io/mugbeat/
+
 ## 技術方針
 
 - HTML / CSS / JavaScript（Web Audio API）
