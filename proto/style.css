@@ -118,8 +118,6 @@ button:disabled { opacity: .35; }
 
 /* 技 */
 .tricks { display: flex; gap: 8px; }
-.trick { flex: 1; height: 42px; border-radius: 12px; background: var(--panel); color: #b8cbff; font-size: 14px; font-weight: 600; border: 2px solid #3a4a7a; }
-.trick.held { background: var(--trick); color: #fff; border-color: var(--trick); }
 
 /* パッド */
 .pads { display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: repeat(2, 1fr); gap: 8px; flex: 1; min-height: 140px; }
@@ -198,7 +196,7 @@ button:disabled { opacity: .35; }
 .pad.broken { opacity: .25; }
 
 /* 鍵盤ボタン：技ボタン（青）とは色を変える */
-.kbtn { flex: 0 0 72px; height: 42px; border-radius: 12px; background: var(--panel); color: #ff9ecb; border: 2px solid #7a3d5a; display: flex; align-items: center; justify-content: center; gap: 4px; font-size: 13px; font-weight: 700; }
+.kbtn { flex: 1; height: 42px; border-radius: 12px; background: var(--panel); color: #ff9ecb; border: 2px solid #7a3d5a; display: flex; align-items: center; justify-content: center; gap: 4px; font-size: 13px; font-weight: 700; }
 .kbtn svg { width: 18px; height: 18px; }
 .kbtn.on { background: #ff7eb6; color: #2a0f1d; border-color: #ff7eb6; }
 .kbtn:disabled { opacity: .3; }
@@ -237,3 +235,15 @@ button:disabled { opacity: .35; }
 .card .btns.choose { flex-wrap: wrap; }
 .card .btns.choose .q { flex: 0 0 100%; font-size: 12px; color: var(--sub); }
 .card .btns.choose button { flex: 1 0 45%; color: #15161a; font-weight: 700; font-size: 12px; }
+
+/* パッド｜鍵盤｜技 の切り替え */
+.kbtn.mpads { color: #e6e6ea; border-color: #55585f; }
+.kbtn.mpads.on { background: #e6e6ea; color: #15161a; border-color: #e6e6ea; }
+.kbtn.mfx { color: #b8cbff; border-color: #3a4a7a; }
+.kbtn.mfx.on { background: var(--trick); color: #fff; border-color: var(--trick); }
+.pad.fx { background: #26335a; border: 2px solid #46598f; align-items: center; justify-content: center; gap: 4px; padding: 4px; color: #dfe7ff; }
+.pad.fx .fn { font-size: 15px; font-weight: 700; white-space: nowrap; }
+.pad.fx .fh { font-size: 9px; color: #9fb2e6; font-weight: 400; white-space: nowrap; }
+.pad.fx.held { background: var(--trick); border-color: #fff; }
+.pad.fx.held .fh { color: #fff; }
+.part.broken { opacity: .3; }
