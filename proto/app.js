@@ -609,7 +609,7 @@ function analyze(data, sr) {
   return { freq, inst };
 }
 
-// ===================== 最初から入っている音（キック・スネア・ハイハット） =====================
+// ===================== 最初から入っている音（キック・スネア・ハイハット・ベース） =====================
 // 計算で直接作る（iPhoneで別の音の部屋 OfflineAudioContext を使わないため）
 function renderDrum(kind) {
   const sr = ctx.sampleRate;
@@ -648,17 +648,45 @@ function renderDrum(kind) {
   return out;
 }
 
+// ベース：丸くて低い「ド」。iPhoneのスピーカーでも聞こえるよう、倍音を少し足す。
+// 1周期をぴったり整数にして、押している間もつなぎ目なしでくり返せるようにする
+function renderBass() {
+  const sr = ctx.sampleRate, period = Math.round(sr / 65.406);
+  const loopStart = period * Math.round(0.6 * sr / period), len = loopStart + period * 16;
+  const amps = [1, 0.7, 0.45, 0.28, 0.16, 0.09, 0.05];
+  const out = new Float32Array(len);
+  let pk = 0;
+  for (let i = 0; i < len; i++) {
+    const t = i / sr, ph = 2 * Math.PI * (i % period) / period;
+    let v = 0;
+    for (let h = 0; h < amps.length; h++) v += amps[h] * (1 + 0.8 * Math.exp(-t * 14) * h / amps.length) * Math.sin(ph * (h + 1));
+    out[i] = v * Math.min(1, t / 0.004) * (0.7 + 0.3 * Math.exp(-t * 12));
+    pk = Math.max(pk, Math.abs(out[i]));
+  }
+  for (let i = 0; i < len; i++) out[i] *= 0.55 / pk;
+  return { data: out, loopStart: loopStart / sr, loopEnd: len / sr };
+}
+const BASS = { id: 'b-bass', name: 'ベース', inst: 'bass' };
+const BASS_LINE = [                       // 高さは鍵盤と同じ（0=ド、7=ソ、9=ラ）
+  { pos: 0, note: 0, len: 3 }, { pos: 6, note: 0, len: 2 }, { pos: 10, note: 0, len: 2 }, { pos: 14, note: 7, len: 2 },
+  { pos: 16, note: 0, len: 3 }, { pos: 22, note: 0, len: 2 }, { pos: 26, note: 9, len: 2 }, { pos: 28, note: 7, len: 3 },
+];
+
 const DRUMS = [
   { id: 'b-kick',  name: 'キック',     inst: 'kick',  steps: [0, 8, 16, 24] },                  // 1・3拍
   { id: 'b-snare', name: 'スネア',     inst: 'snare', steps: [4, 12, 20, 28] },                 // 2・4拍
   { id: 'b-hat',   name: 'ハイハット', inst: 'hat',   steps: [...Array(16)].map((_, i) => i * 2) }, // 8分
 ];
-async function setupDrums() {
+async function setupPresets() {
   for (const dr of DRUMS) addCard(renderDrum(dr.inst), ctx.sampleRate, null, dr);
   for (const dr of DRUMS) {
     const p = createPart(dr.id, { semi: 0, komori: 0, hibiki: dr.inst === 'snare' ? 0.15 : 0, events: dr.steps.map(pos => ({ pos })) });
     parts.push(p);
   }
+  const b = renderBass();
+  const card = addCard(b.data, ctx.sampleRate, null, BASS);
+  card.sus = { buffer: card.buffer, loopStart: b.loopStart, loopEnd: b.loopEnd };
+  parts.push(createPart(BASS.id, { semi: 0, komori: 0, hibiki: 0, yoin: 0.15, events: BASS_LINE }));
   state.selected = parts[0].id;
 }
 
@@ -916,6 +944,7 @@ function renderAll() {
 function renderParts() {
   const box = $('parts');
   [...box.querySelectorAll('.part, .empty')].forEach(el => el.remove());
+  box.classList.toggle('many', parts.length >= 7);
   if (!parts.length) {
     const e = document.createElement('div'); e.className = 'empty';
     e.textContent = '赤い「音をとる」を押している間だけ録音します';
@@ -1220,7 +1249,7 @@ function bindUI() {
   $('pocketBtn').addEventListener('click', openPocket);
   $('pocketClose').addEventListener('click', closePocket);
 
-  makeScrub('tempo', 'はやさ', () => state.tempo, v => { state.tempo = v; }, 60, 140, 1, v => v);
+  makeScrub('tempo', 'はやさ', () => state.tempo, v => { state.tempo = v; }, 60, 200, 1, v => v);
   makeScrub('swing', 'はね', () => state.swing, v => { state.swing = v; }, 0, 1, 0.05, v => Math.round(v * 100) + '%');
   makeScrub('quant', '寄せ', () => state.quant, v => { state.quant = v; }, 0, 1, 0.05, v => Math.round(v * 100) + '%');
 
@@ -1288,7 +1317,7 @@ $('startBtn').addEventListener('click', async () => {
   const s = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination); s.start();
   await resumeAudio();
   bindUI();
-  await setupDrums();
+  await setupPresets();
   await loadCards();
   renderAll();
   $('start').remove();

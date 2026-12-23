@@ -12,7 +12,7 @@
     const now = Date.now();
     if (now - last < 350 && e.changedTouches.length === 1) {
       e.preventDefault();
-      const el = e.target.closest('button, a, select, input, label');
+      const el = e.target.closest('button, a, select, input, label, .scrub');
       if (el && !el.disabled) el.click();
     }
     last = now;

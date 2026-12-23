@@ -82,7 +82,7 @@ button:disabled { opacity: .35; }
 }
 
 /* いじる */
-.tweak { display: flex; gap: 8px; height: 170px; flex: none; }
+.tweak { display: flex; gap: 8px; flex: 0 1 170px; min-height: 100px; }
 .sliders { flex: 1.25; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .vs { display: flex; flex-direction: column; align-items: center; gap: 4px; min-height: 0; }
 .vs .lab { font-size: 11px; color: var(--sub); }
@@ -213,3 +213,8 @@ button:disabled { opacity: .35; }
 /* 押している間鳴る音 */
 .ed-grid i.tail { background: color-mix(in srgb, var(--c) 40%, #30323a); }
 .pad.down { outline: 3px solid #fff; outline-offset: -3px; }
+
+/* パートが多いとき：一覧をつめて、スライダーに重ならないようにする */
+.parts, .top, .modes, .tricks { flex: none; }
+.parts.many { gap: 2px; }
+.parts.many .part { height: 24px; }
