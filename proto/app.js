@@ -20,6 +20,11 @@ const INSTRUMENTS = {
 };
 const INST_ORDER = ['kick', 'snare', 'hat', 'bass', 'melody'];
 
+// 鍵盤：ペンタトニック（ドレミソラ）8音。録った音そのままの高さを「ド」とする
+const KEYS = [0, 2, 4, 7, 9, 12, 14, 16];
+const KEY_NAMES = ['ド', 'レ', 'ミ', 'ソ', 'ラ', 'ド', 'レ', 'ミ'];
+const KEYBOARD_INSTS = ['melody', 'bass'];
+
 const SLIDERS = [
   { key: 'semi',  label: 'たかさ', min: -24, max: 12, step: 1, fmt: v => (v > 0 ? '+' : '') + v },
   { key: 'komori', label: 'こもり', min: 0, max: 1, step: 0.01, fmt: v => Math.round(v * 100) },
@@ -35,6 +40,7 @@ const state = {
   metro: true,
   playing: false,
   tapMode: false,
+  keyboard: false,      // パッドを鍵盤にしているか
   selected: null,       // part id
 };
 let parts = [];          // 表示順のパート
@@ -154,18 +160,18 @@ function applyParams(p, smooth = true) {
   set(p.send.gain, p.hibiki);
   set(p.onoff.gain, p.on ? 1 : 0);
   // 鳴っている途中の音にも、たかさを反映
-  const rate = Math.pow(2, p.semi / 12);
-  for (const v of voices) if (v.part === p) v.src.playbackRate.setTargetAtTime(rate * tapeFactorAt(now), now, 0.015);
+  for (const v of voices) if (v.part === p) v.src.playbackRate.setTargetAtTime(Math.pow(2, (p.semi + v.note) / 12) * tapeFactorAt(now), now, 0.015);
 }
 
 // ===================== 鳴らす =====================
 const voices = new Set();   // 鳴っている音 { src, part, base }
-let lastPlayed = null;
+let lastPlayed = null, lastNote = 0;
 
 function playPart(p, when, opts = {}) {
   const card = cards.get(p.cardId);
   if (!card) return;
-  const base = Math.pow(2, p.semi / 12);
+  const note = opts.note || 0;
+  const base = Math.pow(2, (p.semi + note) / 12);
   const rate = base * (opts.rateMul || 1);
   const src = ctx.createBufferSource();
   src.buffer = card.buffer;
@@ -181,11 +187,11 @@ function playPart(p, when, opts = {}) {
   src.connect(env).connect(p.filter);
   src.start(when);
   src.stop(when + Math.min(full, len) + 0.02);
-  const v = { src, part: p, base };
+  const v = { src, part: p, base, note };
   voices.add(v);
   src.onended = () => { voices.delete(v); try { env.disconnect(); } catch (e) {} };
-  lastPlayed = p;
-  visual(when, () => flashPad(p.id));
+  lastPlayed = p; lastNote = note;
+  visual(when, () => flashPad(p.id, note));
 }
 
 function click(when, accent) {
@@ -204,7 +210,7 @@ const timeline = [];        // { t, step, dur } 位置計算用
 const stepDur = () => 60 / state.tempo / 4;
 
 // 技の状態
-const tricks = { break: false, breakRelease: false, renda: false, rendaPart: null, tape: false, tapeStart: 0, tapeStopped: false };
+const tricks = { break: false, breakRelease: false, renda: false, rendaPart: null, rendaNote: 0, tape: false, tapeStart: 0, tapeStopped: false };
 
 function tapeFactorAt(t) {
   if (!tricks.tape) return 1;
@@ -231,10 +237,10 @@ function scheduler() {
 
     // 記録された音
     for (const p of parts) {
-      const erasing = eraseOn && heldPads.has(p.id);
       for (const e of [...p.events]) {
         if (e.pos < step || e.pos >= step + 1) continue;
-        if (erasing) {                                                     // けす：鳴る所から消していく
+        // けす：パッドなら全部、鍵盤ならその高さだけ
+        if (eraseOn && (heldPads.has(p.id + ':all') || heldPads.has(p.id + ':' + (e.note || 0)))) {                                                     // けす：鳴る所から消していく
           if (!eraseUndoPushed) { pushUndo(); eraseUndoPushed = true; }
           p.events.splice(p.events.indexOf(e), 1);
           const pid = p.id;
@@ -247,7 +253,7 @@ function scheduler() {
           const s = e.skipAt; e.skipAt = null;
           if (Math.abs(t - s) < dur * 1.5) continue;
         }
-        playPart(p, t, { rateMul: f });
+        playPart(p, t, { rateMul: f, note: e.note || 0 });
         const col = Math.round(e.pos) % STEPS, pid = p.id;
         visual(t, () => flashDot(pid, col));
       }
@@ -255,8 +261,8 @@ function scheduler() {
 
     // れんだ：最後に鳴った音を細かく連打
     if (tricks.renda && tricks.rendaPart && partById.has(tricks.rendaPart.id)) {
-      playPart(tricks.rendaPart, t0, { rateMul: f });
-      if (state.tempo <= 100) playPart(tricks.rendaPart, t0 + dur / 2, { rateMul: f });
+      playPart(tricks.rendaPart, t0, { rateMul: f, note: tricks.rendaNote });
+      if (state.tempo <= 100) playPart(tricks.rendaPart, t0 + dur / 2, { rateMul: f, note: tricks.rendaNote });
     }
 
     // メトロノーム
@@ -315,8 +321,8 @@ function drawPlayhead(pos) {
   ph.style.left = (r.left - box.left + (pos / STEPS) * r.width) + 'px';
 }
 
-function flashPad(id) {
-  const el = document.querySelector(`.pad[data-id="${id}"]`);
+function flashPad(id, note) {
+  const el = document.querySelector(`.pad[data-id="${id}"][data-note="${note || 0}"]`) || document.querySelector(`.pad[data-id="${id}"]:not([data-note])`);
   if (!el) return;
   el.classList.add('hit'); setTimeout(() => el.classList.remove('hit'), 90);
 }
@@ -330,7 +336,7 @@ function flashDot(pid, col) {
 function snapshot() {
   return {
     selected: state.selected,
-    parts: parts.map(p => ({ id: p.id, cardId: p.cardId, inst: p.inst, semi: p.semi, komori: p.komori, hibiki: p.hibiki, nagasa: p.nagasa, on: p.on, events: p.events.map(e => ({ pos: e.pos })) })),
+    parts: parts.map(p => ({ id: p.id, cardId: p.cardId, inst: p.inst, semi: p.semi, komori: p.komori, hibiki: p.hibiki, nagasa: p.nagasa, on: p.on, events: p.events.map(e => ({ pos: e.pos, note: e.note || 0 })) })),
   };
 }
 function pushUndo() { undoStack.push(snapshot()); if (undoStack.length > 100) undoStack.shift(); }
@@ -619,18 +625,36 @@ async function loadCards() {
 // ===================== たたく =====================
 // けす
 let eraseOn = false, eraseUndoPushed = false;
-const heldPads = new Set();
+const heldPads = new Set();   // 'パートid:all' か 'パートid:高さ'
 
-function hitPad(p) {
+// パートを選ぶ。鍵盤が使えないパートなら、パッドに戻す
+function selectPart(id) {
+  state.selected = id;
+  if (state.keyboard && !canKeyboard()) state.keyboard = false;
+  renderParts(); renderSliders(); renderPads(); renderKbBtn();
+}
+function canKeyboard() {
+  const p = partById.get(state.selected);
+  return !!p && parts.includes(p) && KEYBOARD_INSTS.includes(p.inst);
+}
+function renderKbBtn() {
+  const b = $('kb'); if (!b) return;
+  b.disabled = !canKeyboard();
+  b.classList.toggle('on', state.keyboard);
+}
+
+// note が null ならふつうのパッド、数字なら鍵盤のその高さ
+function hitPad(p, note = null) {
   if (rec) return;
   if (eraseOn) {
-    heldPads.add(p.id);
+    heldPads.add(p.id + ':' + (note == null ? 'all' : note));
     if (!state.playing) toast('▶で鳴らしながら、けす＋パッドを押さえてね', 2200);
     return;
   }
-  if (state.selected !== p.id) { state.selected = p.id; renderParts(); renderSliders(); renderPads(); }
+  if (state.selected !== p.id) selectPart(p.id);
   const now = ctx.currentTime;
-  playPart(p, now);
+  const n = note || 0;
+  playPart(p, now, { note: n });
   if (!state.tapMode || !state.playing) return;
   // 聞こえている位置に記録する（出力の遅れを差し引く）
   const raw = posAt(now - outLatency());
@@ -641,12 +665,13 @@ function hitPad(p) {
   pos = ((pos % STEPS) + STEPS) % STEPS;
   // ほぼ同じ所にもう入っていたら重ねない
   const near = p.events.some(e => {
+    if ((e.note || 0) !== n) return false;        // 違う高さなら重ねられる（和音）
     const diff = Math.abs(e.pos - pos);
     return Math.min(diff, STEPS - diff) < 0.3;
   });
   if (near) return;
   pushUndo();
-  p.events.push({ pos, skipAt: now });
+  p.events.push({ pos, note: n, skipAt: now });
   renderDots(p);
 }
 
@@ -667,6 +692,7 @@ function trickDown(name) {
     for (const p of parts) if (p.inst !== 'kick') { p.mute.gain.cancelScheduledValues(ctx.currentTime); p.mute.gain.setTargetAtTime(0, ctx.currentTime, 0.01); }
   } else if (name === 'renda') {
     tricks.rendaPart = lastPlayed || partById.get(state.selected) || null;
+    tricks.rendaNote = lastPlayed ? lastNote : 0;
     tricks.renda = !!tricks.rendaPart;
   } else if (name === 'tape') {
     if (!state.playing) return;
@@ -701,7 +727,10 @@ function trickUp(name) {
 }
 
 // ===================== 画面 =====================
-function renderAll() { renderParts(); renderSliders(); renderPads(); renderPocketCount(); }
+function renderAll() {
+  if (state.keyboard && !canKeyboard()) state.keyboard = false;
+  renderParts(); renderSliders(); renderPads(); renderPocketCount(); renderKbBtn();
+}
 
 function renderParts() {
   const box = $('parts');
@@ -727,11 +756,11 @@ function renderParts() {
       // 長押しで大きいマス目を開く
       clearTimeout(longTimer);
       longTimer = setTimeout(() => openEditor(p), 500);
-      state.selected = p.id; renderParts(); renderSliders(); renderPads();
+      selectPart(p.id);
     });
     // 楽器を選び直す（タップで順番に切り替え）
     el.querySelector('.inst').addEventListener('click', () => {
-      if (state.selected !== p.id) { state.selected = p.id; renderParts(); renderSliders(); renderPads(); return; }
+      if (state.selected !== p.id) { selectPart(p.id); return; }
       pushUndo();
       p.inst = INST_ORDER[(INST_ORDER.indexOf(p.inst) + 1) % INST_ORDER.length];
       p.semi = initialSemi(p.inst, card.freq);
@@ -769,6 +798,9 @@ function openEditor(p) {
   edPart = p;
   if (state.selected !== p.id) { state.selected = p.id; renderAll(); }
   const card = cards.get(p.cardId);
+  $('edNote').textContent = KEYBOARD_INSTS.includes(p.inst)
+    ? 'マスをタップすると、その所の音を消せます。文字は音の高さ（上が高い音）。入れ直すときは鍵盤で叩いてね。'
+    : 'マスをタップすると、その1打を消したり足したりできます。1マスは16分音符、太い線が1拍です。';
   $('edTitle').textContent = 'なおす：' + (card && !card.builtin ? card.name + ' ' : '') + INSTRUMENTS[p.inst].name;
   const g = $('edGrid');
   g.style.setProperty('--c', INSTRUMENTS[p.inst].color);
@@ -788,8 +820,19 @@ function closeEditor() { edPart = null; $('editor').classList.add('hidden'); }
 function renderEditor() {
   if (!edPart) return;
   if (!parts.includes(edPart)) { closeEditor(); return; }
-  const on = new Set(edPart.events.map(e => Math.round(e.pos) % STEPS));
-  $('edGrid').querySelectorAll('i').forEach(c => c.classList.toggle('on', on.has(+c.dataset.i)));
+  const at = new Map();
+  for (const e of edPart.events) {
+    const i = Math.round(e.pos) % STEPS;
+    if (!at.has(i)) at.set(i, []);
+    at.get(i).push(e.note || 0);
+  }
+  const showNotes = KEYBOARD_INSTS.includes(edPart.inst) || edPart.events.some(e => e.note);
+  $('edGrid').querySelectorAll('i').forEach(c => {
+    const notes = at.get(+c.dataset.i);
+    c.classList.toggle('on', !!notes);
+    // 高さは見えるだけ（上が高い音）
+    c.textContent = showNotes && notes ? [...new Set(notes)].sort((a, b) => b - a).map(n => KEY_NAMES[KEYS.indexOf(n)] || '•').join('\n') : '';
+  });
   $('edPlay').textContent = state.playing ? '■ とめる' : '▶ 聞く';
 }
 function toggleStep(i) {
@@ -797,7 +840,8 @@ function toggleStep(i) {
   pushUndo();
   const hit = p.events.filter(e => Math.round(e.pos) % STEPS === i);
   if (hit.length) p.events = p.events.filter(e => !hit.includes(e));
-  else { p.events.push({ pos: i }); if (!state.playing) playPart(p, ctx.currentTime + 0.01); }
+  else if (KEYBOARD_INSTS.includes(p.inst)) { undoStack.pop(); toast('メロディとベースは、鍵盤で叩いて入れてね', 1800); return; }
+  else { p.events.push({ pos: i, note: 0 }); if (!state.playing) playPart(p, ctx.currentTime + 0.01); }
   renderEditor(); renderDots(p);
 }
 function edNow(pos) {
@@ -884,6 +928,23 @@ function renderSliders() {
 function renderPads() {
   const box = $('pads');
   box.innerHTML = '';
+  box.classList.toggle('keys', state.keyboard);
+  if (state.keyboard && canKeyboard()) {
+    // 上の段が高い音、下の段が低い音。左から右へ上がる
+    const p = partById.get(state.selected);
+    for (const k of [4, 5, 6, 7, 0, 1, 2, 3]) {
+      const el = document.createElement('div');
+      el.className = 'pad has key' + (KEY_NAMES[k] === 'ド' ? ' do' : '') + (p.on ? '' : ' off');
+      el.dataset.id = p.id; el.dataset.note = KEYS[k];
+      el.style.setProperty('--c', INSTRUMENTS[p.inst].color);
+      el.innerHTML = `<span class="kn">${KEY_NAMES[k]}</span>`;
+      el.addEventListener('pointerdown', e => { e.preventDefault(); hitPad(p, KEYS[k]); if (eraseOn) el.classList.add('erasing'); });
+      const release = () => { heldPads.delete(p.id + ':' + KEYS[k]); el.classList.remove('erasing'); };
+      el.addEventListener('pointerup', release); el.addEventListener('pointercancel', release); el.addEventListener('pointerleave', release);
+      box.appendChild(el);
+    }
+    return;
+  }
   for (let i = 0; i < MAX_PARTS; i++) {
     const p = parts[i];
     const el = document.createElement('div');
@@ -898,7 +959,7 @@ function renderPads() {
     const cn = cards.get(p.cardId);
     el.innerHTML = `<span class="pn">${cn && !cn.builtin ? cn.name : ''}</span><span>${INSTRUMENTS[p.inst].name}</span>`;
     el.addEventListener('pointerdown', e => { e.preventDefault(); hitPad(p); if (eraseOn) el.classList.add('erasing'); });
-    const release = () => { heldPads.delete(p.id); el.classList.remove('erasing'); };
+    const release = () => { heldPads.delete(p.id + ':all'); el.classList.remove('erasing'); };
     el.addEventListener('pointerup', release); el.addEventListener('pointercancel', release); el.addEventListener('pointerleave', release);
     box.appendChild(el);
   }
@@ -977,6 +1038,13 @@ function bindUI() {
   const recBtn = $('rec');
   recBtn.addEventListener('pointerdown', e => { e.preventDefault(); startRec(); });
   ['pointerup', 'pointercancel'].forEach(ev => recBtn.addEventListener(ev, stopRec));
+
+  $('kb').addEventListener('click', () => {
+    if (!canKeyboard()) { toast('メロディかベースのパートを選んでね'); return; }
+    state.keyboard = !state.keyboard;
+    renderPads(); renderKbBtn();
+    toast(state.keyboard ? '鍵盤にしました（ドレミソラ）' : 'パッドにもどしました', 1200);
+  });
 
   const er = $('erase');
   er.addEventListener('pointerdown', e => {

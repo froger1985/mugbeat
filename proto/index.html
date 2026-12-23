@@ -76,6 +76,11 @@
     <button class="trick" data-trick="break">ブレイク</button>
     <button class="trick" data-trick="renda">れんだ</button>
     <button class="trick" data-trick="tape">テープ</button>
+    <!-- 鍵盤：押している間だけの技ではなく、切り替えスイッチ -->
+    <button id="kb" class="kbtn" disabled>
+      <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 5v9M12 5v9M16 5v9" stroke="currentColor" stroke-width="2"/></svg>
+      鍵盤
+    </button>
   </section>
 
   <!-- パッド -->
@@ -100,7 +105,7 @@
     <div class="sheet-title" id="edTitle">なおす</div>
     <button id="edClose" class="chip">とじる</button>
   </div>
-  <p class="sheet-note">マスをタップすると、その1打を消したり足したりできます。1マスは16分音符、太い線が1拍です。</p>
+  <p class="sheet-note" id="edNote"></p>
   <div class="ed-grid" id="edGrid"></div>
   <div class="ed-btns">
     <button id="edPlay" class="chip">▶ 聞く</button>
