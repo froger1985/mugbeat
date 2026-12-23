@@ -984,7 +984,7 @@ function setupFx() {
   fx.noise = ctx.createBuffer(1, len, ctx.sampleRate);
   const d = fx.noise.getChannelData(0); for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
   if (ctx.audioWorklet) {
-    ctx.audioWorklet.addModule('fx-worklet.js?v=20261223c').then(() => {
+    ctx.audioWorklet.addModule('fx-worklet.js?v=20261223d').then(() => {
       fx.grab = new AudioWorkletNode(ctx, 'mug-grab', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
       fx.lp.connect(fx.grab).connect(loopDuck);
     }).catch(e => console.warn('scratch unavailable', e));
@@ -1061,7 +1061,7 @@ function fxDown(name) {
     fx.delay.delayTime.setTargetAtTime(beat * 0.75, now, 0.01);
     glide(fx.send.gain, 0.9, 0.01); glide(fx.dry.gain, 0.75, 0.02);
   } else if (name === 'scratch' || name === 'stutter') {
-    if (!fx.grab) { toast('この技は、このiPhoneでは使えませんでした', 2000); return true; }
+    if (!fx.grab) { toast('このエフェクトは、このiPhoneでは使えませんでした', 2000); return true; }
     const pos = posAt(now) || 0;
     fx.grab.port.postMessage({ m: name, beat, phase: (pos % 4) / 4 });
     fx.mode = name;
