@@ -156,7 +156,7 @@ function tick() {
 const fillOn = b => b === 7 && row('snare').on && row('snare').cells.some(c => c !== '.') && !!kit(S.song).fill;
 function play() { if (playing) return; resume(); playing = true; step = 0; bar = 0; line.length = 0; nextT = ctx.currentTime + 0.06; timer = setInterval(tick, 25); tick(); $('play').textContent = '■'; $('play').classList.add('on'); }
 function stop() {
-  letGo(); endAll(); clearInterval(timer); playing = false; vis.length = 0; skip.clear(); stopFx(); for (const v of voices) { try { v.s.stop(); } catch (e) {} }
+  setTap(false); letGo(); endAll(); clearInterval(timer); playing = false; vis.length = 0; skip.clear(); stopFx(); for (const v of voices) { try { v.s.stop(); } catch (e) {} }
   if (pending && pending.ready) commitSong(); $('play').textContent = '▶'; $('play').classList.remove('on'); markNow(-1); drawFill(false);
 }
 // いま聞こえている場所
@@ -278,8 +278,11 @@ function stopRec() {
 // ===================== たたく・弾く =====================
 const holds = new Set();
 function record(r, make) {
-  if (!tapMode || !playing) return null; const h = heard(ctx.currentTime - outLate()); if (!h) return null; const pos = Math.round(h.pos) % 16; remember(); skip.set(r.id + pos, ctx.currentTime); const e = make(pos); drawRow(r); return e;
+  if (!tapMode || !playing) return null; const h = heard(ctx.currentTime - outLate()); if (!h) return null; const pos = Math.round(h.pos) % 16; remember(); skip.set(r.id + pos, ctx.currentTime); const e = make(pos); drawRow(r); flash(r.id, pos); return e;
 }
+// 記録中：赤い丸が点滅し、下の8つが緑の枠で囲まれる
+function setTap(on) { tapMode = on; $('tap').classList.toggle('on', on); $('tap').setAttribute('aria-pressed', on); $('pads').classList.toggle('live', on); }
+function flash(id, pos) { const c = document.querySelectorAll(`.r[data-id=${id}] .cell`)[pos]; if (!c) return; c.classList.remove('flash'); void c.offsetWidth; c.classList.add('flash'); }
 function tapHit(r, cell) { if (rec) return; select(r.id, true); playHit(r, cell, ctx.currentTime); record(r, pos => { r.cells[pos] = cell === 'H' && pos % 2 ? 'h' : cell; }); }
 function tapKey(r, m) {
   if (rec) return null; const h = playing && heard(ctx.currentTime - outLate()), g = kit(S.song), ch = chordNow(h ? h.bar : 0), v = (r.notes[0] || read(g[r.id])[0]).v;
@@ -442,8 +445,8 @@ const resume = async () => { if (ctx && ctx.state !== 'running') { try { await c
 document.addEventListener('visibilitychange', () => { if (document.hidden) { endAll(); letGo(); } else resume(); }); window.addEventListener('pageshow', resume); window.addEventListener('blur', () => { endAll(); letGo(); }); document.addEventListener('touchend', resume, { passive: true });
 $('play').addEventListener('click', () => playing ? stop() : play()); $('songBtn').addEventListener('click', songSheet); $('undo').addEventListener('click', undo); $('pocketBtn').addEventListener('click', pocketSheet); $('shClose').addEventListener('click', closeSheet);
 $('chSound').addEventListener('click', () => soundSheet(row(selected))); $('chBeat').addEventListener('click', () => beatSheet(row(selected))); $('addRow').addEventListener('click', addSheet);
-$('fxBtn').addEventListener('click', () => { fxMode = !fxMode; drawPads(); });
-$('tap').addEventListener('click', () => { tapMode = !tapMode; $('tap').classList.toggle('on', tapMode); if (tapMode) { if (fxMode) { fxMode = false; drawPads(); } if (!playing) play(); } toast(tapMode ? '下を叩くと、選んだ行に入ります' : '叩いても記録しません', 1400); });
+$('fxBtn').addEventListener('click', () => { fxMode = !fxMode; if (fxMode) setTap(false); drawPads(); });      // エフェクトの間はたたけないので、記録も切る
+$('tap').addEventListener('click', () => { setTap(!tapMode); if (tapMode) { if (fxMode) { fxMode = false; drawPads(); } if (!playing) play(); } toast(tapMode ? '下をたたくと、マス目に入ります' : 'たたいても、鳴るだけになります', 1400); });
 $('rec').addEventListener('pointerdown', e => { e.preventDefault(); try { $('rec').setPointerCapture(e.pointerId); } catch (_) {} startRec(); }); ['pointerup', 'pointercancel'].forEach(v => $('rec').addEventListener(v, stopRec)); $('rec').addEventListener('touchend', e => e.preventDefault(), { passive: false });
 let popId = 0; const popKeep = () => { clearTimeout(popId); popId = setTimeout(popHide, 3000); }, popHide = () => { $('pop').classList.add('hidden'); $('tempoBtn').classList.remove('on'); };
 $('tempoBtn').addEventListener('click', () => { if (!$('pop').classList.contains('hidden')) return popHide(); $('pop').classList.remove('hidden'); $('tempoBtn').classList.add('on'); popKeep(); });

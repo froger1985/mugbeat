@@ -53,6 +53,14 @@ button:disabled { opacity: .3; }
 .mode svg { width: 18px; height: 18px; }
 .mode.rec { background: var(--rec); } .mode.rec.on { background: #ff7a7e; box-shadow: 0 0 0 4px rgba(229,72,77,.45); }
 .mode.tap { flex: 1.35; color: var(--tap); border-color: var(--tap); } .mode.tap.on { background: var(--tap); color: #0e2a1c; }
+/* 記録中の目印：太鼓の絵の所に、点滅する赤い丸 */
+.lamp { display: none; width: 18px; height: 18px; border-radius: 50%; background: #10231a; position: relative; flex: none; }
+.lamp::after { content: ''; position: absolute; inset: 3px; border-radius: 50%; background: #ff3b40; box-shadow: 0 0 5px #ff3b40; animation: blink 1s ease-in-out infinite; }
+@keyframes blink { 0%, 45% { opacity: 1; } 60%, 85% { opacity: .12; } 100% { opacity: 1; } }
+.mode.tap.on svg { display: none; } .mode.tap.on .lamp { display: block; }
+#pads.live::after { content: ''; position: absolute; inset: -4px; border: 2px solid var(--tap); border-radius: 16px; pointer-events: none; }
+.cell.flash::after { content: ''; position: absolute; inset: 0; background: #fff; border-radius: 4px; pointer-events: none; animation: flash .5s ease-out forwards; }
+@keyframes flash { to { opacity: 0; } }
 .mode.fx { color: #b8cbff; border-color: #46598f; } .mode.fx.on { background: var(--fx); color: #fff; border-color: var(--fx); }
 
 /* パッドと音いじり */
