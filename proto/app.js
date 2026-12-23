@@ -427,6 +427,7 @@ async function startRec() {
 function endRecUI() {
   $('rec').classList.remove('recording');
   setSessionType('playback');
+  resumeAudio();
   if (ctx) loopDuck.gain.setTargetAtTime(1, ctx.currentTime + 0.08, 0.03);
 }
 
@@ -1112,9 +1113,11 @@ function bindUI() {
 }
 
 $('startBtn').addEventListener('click', async () => {
+  // 音の種類（マナーモードでも鳴らす）は、音の部屋を作る前に決める。
+  // 作ったあとに変えると、iPhoneで音が止まったままになることがあるため
+  setSessionType('playback');
   setupAudio();
   watchAudioState();
-  setSessionType('playback');
   const b = ctx.createBuffer(1, 1, ctx.sampleRate);
   const s = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination); s.start();
   await resumeAudio();
