@@ -8,7 +8,6 @@ const STEPS = 32;                 // 2小節 × 16分音符
 const MAX_PARTS = 8;
 const MAX_REC_SEC = 4;
 const LOOKAHEAD = 0.12;           // 先回りして鳴らす秒数
-const TAPE_SEC = 1.5;             // テープ：止まるまでの秒数
 
 // 楽器：色と、たかさ・こもりの初期値が変わる（target は録った音をそろえる高さ。null は元の高さのまま）
 const INSTRUMENTS = {
@@ -208,7 +207,7 @@ function applyParams(p, smooth = true) {
   set(p.send.gain, p.hibiki);
   set(p.onoff.gain, p.on ? 1 : 0);
   // 鳴っている途中の音にも、たかさを反映
-  for (const v of voices) if (v.part === p) v.src.playbackRate.setTargetAtTime(rateOf(p, v.note) * tapeFactorAt(now), now, 0.015);
+  for (const v of voices) if (v.part === p) v.src.playbackRate.setTargetAtTime(rateOf(p, v.note), now, 0.015);
 }
 
 // ===================== 鳴らす =====================
@@ -279,7 +278,7 @@ function startNote(p, when, opts = {}) {
   const src = ctx.createBufferSource(), env = ctx.createGain();
   src.buffer = sus.buffer;
   src.loop = true; src.loopStart = sus.loopStart; src.loopEnd = sus.loopEnd;
-  src.playbackRate.value = base * (opts.rateMul || 1);
+  src.playbackRate.value = base;
   const vol = opts.vol || 1;
   env.gain.setValueAtTime(vol, when);
   src.connect(env).connect(p.filter);
@@ -307,7 +306,7 @@ function playPart(p, when, opts = {}) {
   }
   const note = opts.note || 0;
   const base = rateOf(p, note);
-  const rate = base * (opts.rateMul || 1);
+  const rate = base;
   const src = ctx.createBufferSource();
   src.buffer = card.buffer;
   src.playbackRate.value = rate;
@@ -345,12 +344,7 @@ const timeline = [];        // { t, step, dur } 位置計算用
 const stepDur = () => 60 / state.tempo / 4;
 
 // 技の状態
-const tricks = { break: false, breakRelease: false, renda: false, rendaPart: null, rendaNote: 0, tape: false, tapeStart: 0, tapeStopped: false };
-
-function tapeFactorAt(t) {
-  if (!tricks.tape) return 1;
-  return clamp(1 - (t - tricks.tapeStart) / TAPE_SEC, 0, 1);
-}
+const tricks = { break: false, breakRelease: false, renda: false, rendaPart: null, rendaNote: 0 };
 
 function scheduler() {
   try { schedulerBody(); } catch (e) { reportError(e); }
@@ -359,9 +353,7 @@ function schedulerBody() {
   const horizon = ctx.currentTime + LOOKAHEAD;
   while (nextTime < horizon) {
     if (pendingGenre && step % 16 === 0) commitGenre();                    // 曲調は小節の頭で切り替える
-    const f = tapeFactorAt(nextTime);
-    if (f < 0.06) { tricks.tapeStopped = true; break; }
-    const dur = stepDur() / f;
+    const dur = stepDur();
     const t0 = nextTime;
 
     timeline.push({ t: t0, step, dur });
@@ -371,7 +363,7 @@ function schedulerBody() {
     if (tricks.breakRelease && step % 16 === 0) {
       for (const p of parts) p.mute.gain.setValueAtTime(1, t0);
       tricks.breakRelease = false;
-      fx.verb.gain.setTargetAtTime(0, t0, 0.05);
+      fx.verb.gain.setTargetAtTime(0, t0, 0.05); clearTone(t0);
       crash(t0, 0.35);
       visual(t0, () => setBreakLook(false));
     }
@@ -395,7 +387,7 @@ function schedulerBody() {
           const s = e.skipAt; e.skipAt = null;
           if (Math.abs(t - s) < dur * 1.5) continue;
         }
-        playPart(p, t, { rateMul: f, note: e.note || 0, hold: (e.len || 1) * dur });
+        playPart(p, t, { note: e.note || 0, hold: (e.len || 1) * dur });
         const col = Math.round(e.pos) % STEPS, pid = p.id;
         visual(t, () => flashDot(pid, col));
       }
@@ -405,13 +397,13 @@ function schedulerBody() {
 
     // れんだ：最後に鳴った音を細かく連打
     if (tricks.renda && tricks.rendaPart && partById.has(tricks.rendaPart.id)) {
-      const o = { rateMul: f, note: tricks.rendaNote, hold: dur * 0.25, release: 0.06, vol: 0.55 };   // 短く刻む
-      playPart(tricks.rendaPart, t0, o);
-      if (state.tempo <= 100) playPart(tricks.rendaPart, t0 + dur / 2, o);
+      const per = tricks.rendaPer, v = { note: tricks.rendaNote, hold: dur / Math.max(1, per) * 0.4, release: 0.06, vol: 0.55 };   // 短く刻む
+      if (per >= 1) for (let k = 0; k < per; k++) playPart(tricks.rendaPart, t0 + dur * k / per, v);
+      else if (step % 2 === 0) playPart(tricks.rendaPart, t0, v);
     }
 
     // メトロノーム
-    if (state.metro && step % 4 === 0 && !tricks.tape && !tricks.break && !tricks.breakRelease && !fx.rise) click(t0, step % 16 === 0);
+    if (state.metro && step % 4 === 0 && !fx.mode && !tricks.break && !tricks.breakRelease && !fx.rise) click(t0, step % 16 === 0);
 
     nextTime += dur;
     step = (step + 1) % STEPS;
@@ -432,7 +424,7 @@ function stopLoop() {
   if (fx.rise) endRise(ctx.currentTime, false);
   if (tricks.breakRelease) {
     tricks.breakRelease = false; setBreakLook(false);
-    fx.verb.gain.setTargetAtTime(0, ctx.currentTime, 0.05);
+    fx.verb.gain.setTargetAtTime(0, ctx.currentTime, 0.05); clearTone(ctx.currentTime);
     for (const p of parts) p.mute.gain.setTargetAtTime(1, ctx.currentTime, 0.01);
   }
   state.playing = false; clearInterval(timer);
@@ -460,7 +452,7 @@ function frame() {
     for (let i = visQueue.length - 1; i >= 0; i--) {
       if (visQueue[i].t <= heard) { visQueue[i].fn(); visQueue.splice(i, 1); }
     }
-    if (state.playing && !tricks.tapeStopped) { const ps = posAt(heard); drawPlayhead(ps); edNow(ps); }
+    if (state.playing) { const ps = posAt(heard); drawPlayhead(ps); edNow(ps); }
   }
   requestAnimationFrame(frame);
 }
@@ -953,15 +945,16 @@ function bindPad(el, p, note) {
 
 // ===================== 技の音の通り道 =====================
 // 全体の音 → 低い音を消す（もりあげ）→ ゆらす → そのまま出す道 ／ つかんで加工する道（スクラッチ・ちぢめる）／ やまびこ
+// x・y：押しながら左右・上下に動かしたときに変わるもの
 const TRICKS = [
-  { id: 'break', name: 'ブレイク', hint: 'メロディだけに' },
-  { id: 'rise', name: 'もりあげ', hint: '離すとドン！' },
-  { id: 'scratch', name: 'スクラッチ', hint: '← 左右にこする →' },
-  { id: 'stutter', name: 'ちぢめる', hint: '動かすと細かく' },
-  { id: 'renda', name: 'れんだ', hint: '選んだ音を連打' },
-  { id: 'wobble', name: 'ゆらす', hint: 'ワウワウ' },
-  { id: 'echo', name: 'やまびこ', hint: '離しても残る' },
-  { id: 'tape', name: 'テープ', hint: 'ゆっくり止まる' },
+  { id: 'break', name: 'ブレイク', hint: 'メロディだけに', x: 'こもる ・ 細い', y: 'ひびき' },
+  { id: 'rise', name: 'もりあげ', hint: '離すとドン！', x: '連打の細かさ', y: '強さ' },
+  { id: 'scratch', name: 'スクラッチ', hint: '← こする →', x: 'こする', y: '後ろの曲' },
+  { id: 'stutter', name: 'ちぢめる', hint: 'くり返す', x: '細かさ', y: '高さ' },
+  { id: 'renda', name: 'れんだ', hint: '選んだ音を連打', x: '細かさ', y: '高さ' },
+  { id: 'wobble', name: 'ゆらす', hint: 'ワウワウ', x: 'はやさ', y: '深さ' },
+  { id: 'echo', name: 'やまびこ', hint: '離しても残る', x: '間隔', y: 'くり返す量' },
+  { id: 'tape', name: 'テープ', hint: '止まって戻る', x: '止まる長さ', y: '半分の速さ', up: true },
 ];
 const fx = { rise: null, wobble: false, grab: null, held: new Map() };
 
@@ -973,20 +966,26 @@ function setupFx() {
   fx.verb = ctx.createGain(); fx.verb.gain.value = 0;
   fx.send = ctx.createGain(); fx.send.gain.value = 0;
   fx.delay = ctx.createDelay(2);
-  const back = ctx.createGain(), soft = ctx.createBiquadFilter();
+  fx.gate = ctx.createGain(); fx.gate.connect(loopDuck);      // 「ドン！」の直前に一瞬だけ音を止める
+  const back = fx.back = ctx.createGain(), soft = ctx.createBiquadFilter();
   back.gain.value = 0.62; soft.type = 'lowpass'; soft.frequency.value = 3200;
-  globalFilter.connect(fx.hp).connect(fx.lp).connect(fx.dry).connect(loopDuck);
-  fx.over.connect(loopDuck);
+  globalFilter.connect(fx.hp).connect(fx.lp).connect(fx.dry).connect(fx.gate);
+  fx.over.connect(fx.gate);
   mixBus.connect(fx.verb).connect(reverbIn);
-  fx.lp.connect(fx.send).connect(fx.delay).connect(soft).connect(loopDuck);
+  fx.lp.connect(fx.send).connect(fx.delay).connect(soft).connect(fx.gate);
   soft.connect(back).connect(fx.delay);
   const len = ctx.sampleRate * 2;
   fx.noise = ctx.createBuffer(1, len, ctx.sampleRate);
   const d = fx.noise.getChannelData(0); for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
   if (ctx.audioWorklet) {
-    ctx.audioWorklet.addModule('fx-worklet.js?v=20261223d').then(() => {
+    ctx.audioWorklet.addModule('fx-worklet.js?v=20261223e').then(() => {
       fx.grab = new AudioWorkletNode(ctx, 'mug-grab', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
-      fx.lp.connect(fx.grab).connect(loopDuck);
+      fx.lp.connect(fx.grab).connect(fx.gate);
+      fx.grab.port.onmessage = () => {                              // テープが今の音に追いついた
+        if (fx.mode !== 'tape' || fx.held.has('tape')) return;
+        fx.mode = null; glide(fx.dry.gain, dryLevel(), 0.003);
+        fx.grab.port.postMessage({ m: 'off', mode: 'tape' });
+      };
     }).catch(e => console.warn('scratch unavailable', e));
   }
 }
@@ -1012,40 +1011,72 @@ function glide(param, v, tc, t = ctx.currentTime) {
   const now = param.value;
   param.cancelScheduledValues(t); param.setValueAtTime(now, t); param.setTargetAtTime(v, t, tc);
 }
+const dryLevel = () => (fx.held.has('echo') ? 0.75 : 1);
+const pick = (list, at, n) => list[clamp(at + Math.round(n), 0, list.length - 1)];
+
+function openGate(t) { fx.gate.gain.cancelScheduledValues(t); fx.gate.gain.setValueAtTime(1, t); }
+function clearTone(t) {                              // ブレイク中に動かした、こもり・細さを戻す
+  if (!fx.toned) return;
+  fx.toned = false;
+  if (!fx.wobble) glide(fx.lp.frequency, 20000, 0.01, t);
+  if (!fx.rise) glide(fx.hp.frequency, 10, 0.01, t);
+}
 function endRise(t, boom) {
   const r = fx.rise; if (!r) return;
   fx.rise = null;
+  openGate(t);
   fx.hp.frequency.cancelScheduledValues(t); fx.hp.frequency.setValueAtTime(10, t);
   r.gain.gain.cancelScheduledValues(t); r.gain.gain.setValueAtTime(0, t);
   try { r.src.stop(t + 0.02); } catch (e) {}
   if (boom) { playRaw('kick', t, 0.6, 1.1); crash(t, 0.5); }
+  visual(t, () => riseCount(boom ? 'ドン！' : ''));
+  if (boom) visual(t + 0.5, () => { if (!fx.rise) riseCount(''); });
+}
+function riseCount(text) {
+  const el = document.querySelector('.pad.fx[data-trick=rise]'); if (!el) return;
+  el.querySelector('.fc').textContent = text;
+  el.classList.toggle('count', !!text);
 }
 // 16分音符ごとに呼ばれる
 function fxStep(t, dur) {
   const r = fx.rise;
   if (r) {
-    if (r.release && step % 4 === 0) endRise(t, true);
+    if (r.release && step % 16 === 0) endRise(t, true);               // 離したら、次の小節の頭で「ドン！」
     else {
-      const k = Math.min(32, r.n), hz = x => 40 * Math.pow(35, Math.min(32, x) / 32);
+      const k = Math.min(32, r.n), power = Math.pow(2, r.y * 1.5);
+      const hz = x => clamp(40 * Math.pow(35, Math.min(32, x) / 32) * power, 20, 4000);
       fx.hp.frequency.setValueAtTime(hz(k), t);
       fx.hp.frequency.exponentialRampToValueAtTime(hz(k + 1) + 0.01, t + dur);
       r.band.frequency.setTargetAtTime(500 * Math.pow(16, k / 32), t, dur);
-      r.gain.gain.setTargetAtTime(0.05 + 0.25 * k / 32, t, dur);
-      const every = k < 12 ? 4 : k < 24 ? 2 : 1;                      // だんだん細かくなる連打
-      if (step % every === 0) playRaw('snare', t, 1 + 0.5 * k / 32, 0.35 + 0.4 * k / 32);
+      r.gain.gain.setTargetAtTime((0.05 + 0.25 * k / 32) * (1 + r.y * 0.8), t, dur);
+      const every = pick([8, 4, 2, 1, 0.5], k < 12 ? 1 : k < 24 ? 2 : 3, r.x * 2);        // だんだん細かくなる連打
+      const vol = (0.35 + 0.4 * k / 32) * (1 + r.y * 0.4), rate = 1 + 0.5 * k / 32;
+      if (step % Math.max(1, every) === 0) playRaw('snare', t, rate, vol);
+      if (every < 1) playRaw('snare', t + dur / 2, rate, vol * 0.8);
       r.n++;
+      if (r.release) {
+        const at = step % 16;
+        visual(t, () => riseCount(String(4 - (at >> 2))));
+        if (at === 14) { fx.gate.gain.setValueAtTime(1, t); fx.gate.gain.linearRampToValueAtTime(0, t + 0.006); }   // タメ
+      }
     }
   }
   if (fx.wobble) {
-    const up = step % 2 === 0, q = fx.lp.frequency;
-    q.setValueAtTime(up ? 220 : 4500, t);
-    q.exponentialRampToValueAtTime(up ? 4500 : 220, t + dur);
+    const per = fx.wobPer, lo = fx.wobLo, hi = fx.wobHi, q = fx.lp.frequency;
+    const at = x => { const h = ((x / per) % 1 + 1) % 1, v = h < 0.5 ? h * 2 : 2 - h * 2; return lo * Math.pow(hi / lo, v); };
+    q.setValueAtTime(at(step), t);
+    for (let k = 1; k <= 8; k++) q.exponentialRampToValueAtTime(at(step + k / 8), t + dur * k / 8);
   }
+}
+function setWobble(x, y) {
+  fx.wobPer = pick([8, 4, 2, 4 / 3, 1], 2, x * 2);
+  fx.wobLo = 220 * Math.pow(2, y > 0 ? -y : -y * 2.5); fx.wobHi = 4500 * Math.pow(2, y * 0.7);
+  fx.lp.Q.setTargetAtTime(8 + y * 6, ctx.currentTime, 0.02);
 }
 function fxDown(name) {
   const now = ctx.currentTime, beat = 60 / state.tempo;
   if (name === 'rise') {
-    if (fx.rise) endRise(now, false);
+    if (fx.rise) { fx.rise.release = false; openGate(now); riseCount(''); return true; }     // 離したあと押し直したら、続きから
     const src = ctx.createBufferSource(), band = ctx.createBiquadFilter(), gain = ctx.createGain();
     src.buffer = fx.noise; src.loop = true;
     band.type = 'bandpass'; band.frequency.value = 500; band.Q.value = 0.8;
@@ -1053,14 +1084,16 @@ function fxDown(name) {
     src.connect(band).connect(gain).connect(fx.over); src.start();
     gain.gain.setTargetAtTime(0.05, now, 0.05);
     src.onended = () => gain.disconnect();
-    fx.rise = { src, band, gain, n: 0, release: false };
+    fx.rise = { src, band, gain, n: 0, release: false, x: 0, y: 0 };
+    riseCount('');
   } else if (name === 'wobble') {
-    fx.wobble = true; fx.lp.Q.value = 8;
+    fx.wobble = true; setWobble(0, 0);
     glide(fx.lp.frequency, 500, 0.02);
   } else if (name === 'echo') {
     fx.delay.delayTime.setTargetAtTime(beat * 0.75, now, 0.01);
-    glide(fx.send.gain, 0.9, 0.01); glide(fx.dry.gain, 0.75, 0.02);
-  } else if (name === 'scratch' || name === 'stutter') {
+    fx.back.gain.setTargetAtTime(0.62, now, 0.02);
+    glide(fx.send.gain, 0.7, 0.01); if (!fx.mode) glide(fx.dry.gain, 0.75, 0.02);
+  } else if (name === 'scratch' || name === 'stutter' || name === 'tape') {
     if (!fx.grab) { toast('このエフェクトは、このiPhoneでは使えませんでした', 2000); return true; }
     const pos = posAt(now) || 0;
     fx.grab.port.postMessage({ m: name, beat, phase: (pos % 4) / 4 });
@@ -1069,14 +1102,35 @@ function fxDown(name) {
   } else return false;
   return true;
 }
-function fxMove(name, dx, dy) {
-  if (!fx.grab) return;
-  if (name === 'scratch' && (Math.abs(dx) > 8 || fx.dragged)) {
-    fx.dragged = true;
-    fx.grab.port.postMessage({ m: 'drag', sec: dx * 0.005 });          // 100ピクセルで0.5秒ぶん
+// 押しながら動かす。x・y は、押した所から -1〜1（右・上がプラス）
+const LADDER = [-12, -10, -8, -5, -3, 0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24];      // ドレミソラを上下に広げたもの
+function fxMove(name, x, y, dx) {
+  const now = ctx.currentTime, beat = 60 / state.tempo;
+  const send = o => { if (fx.grab) fx.grab.port.postMessage({ m: 'set', mode: name, ...o }); };
+  if (name === 'scratch') {
+    if (Math.abs(dx) > 8) fx.dragged = true;
+    if (fx.dragged) send({ sec: dx * 0.005 });                          // 100ピクセルで0.5秒ぶん
+    if (fx.mode === name) fx.dry.gain.setTargetAtTime(clamp(0.35 + y * 0.45, 0, 0.8), now, 0.02);
   } else if (name === 'stutter') {
-    const div = [1, 2, 4, 8][Math.min(3, Math.floor(Math.hypot(dx, dy) / 35))];
-    if (div !== fx.div) { fx.div = div; fx.grab.port.postMessage({ m: 'div', div }); }
+    const div = pick([0.5, 1, 2, 4, 8], 1, x > 0 ? x * 3 : x);
+    if (div !== fx.div) { fx.div = div; send({ div }); }
+    send({ rate: Math.pow(2, Math.round(y * 12) / 12) });
+  } else if (name === 'tape') {
+    send({ stop: beat * Math.pow(2, x * 2), floor: y > 0.15 ? 0.5 : 0 });
+  } else if (name === 'echo') {
+    fx.delay.delayTime.setTargetAtTime(beat * pick([0.25, 0.5, 0.75, 1, 1.5], 2, x * 2), now, 0.03);
+    fx.back.gain.setTargetAtTime(clamp(0.62 + y * (y > 0 ? 0.28 : 0.5), 0.1, 0.9), now, 0.03);
+  } else if (name === 'wobble') setWobble(x, y);
+  else if (name === 'rise') { if (fx.rise) Object.assign(fx.rise, { x, y }); }
+  else if (name === 'renda') {
+    tricks.rendaPer = pick([0.5, 1, 2, 3, 4], state.tempo <= 100 ? 2 : 1, x * (x > 0 ? 3 : 2));
+    const at = LADDER.indexOf(tricks.rendaBase);
+    tricks.rendaNote = pick(LADDER, at < 0 ? 5 : at, y * 5);
+  } else if (name === 'break') {
+    fx.toned = true;
+    fx.verb.gain.setTargetAtTime(clamp(0.7 + y * 0.7, 0, 1.4), now, 0.05);
+    if (!fx.wobble) fx.lp.frequency.setTargetAtTime(x < 0 ? 20000 * Math.pow(700 / 20000, -x) : 20000, now, 0.03);
+    if (!fx.rise) fx.hp.frequency.setTargetAtTime(x > 0 ? 10 * Math.pow(150, x) : 10, now, 0.03);
   }
 }
 function fxUp(name) {
@@ -1084,16 +1138,19 @@ function fxUp(name) {
   if (name === 'rise') {
     if (fx.rise) { if (state.playing) fx.rise.release = true; else endRise(now, false); }
   } else if (name === 'wobble') {
-    fx.wobble = false; fx.lp.Q.value = 0.7; glide(fx.lp.frequency, 20000, 0.02, now);
+    fx.wobble = false; glide(fx.lp.frequency, 20000, 0.02, now); fx.lp.Q.setTargetAtTime(0.7, now, 0.02);
   } else if (name === 'echo') {
-    glide(fx.send.gain, 0, 0.02); if (!fx.mode) glide(fx.dry.gain, 1, 0.02);
+    glide(fx.send.gain, 0, 0.02); fx.back.gain.setTargetAtTime(Math.min(0.7, fx.back.gain.value), now, 0.3);
+    if (!fx.mode) glide(fx.dry.gain, 1, 0.02);
   } else if (name === 'scratch' || name === 'stutter') {
     fx.dragged = false; fx.div = 1;
     if (fx.mode === name) {
       fx.mode = null;
       fx.grab.port.postMessage({ m: 'off', mode: name });
-      glide(fx.dry.gain, fx.held.has('echo') ? 0.75 : 1, 0.003);
+      glide(fx.dry.gain, dryLevel(), 0.003);
     }
+  } else if (name === 'tape') {
+    if (fx.mode === name) fx.grab.port.postMessage({ m: 'back' });       // 勢いよく戻る（追いついたら知らせが来る）
   } else return false;
   return true;
 }
@@ -1103,25 +1160,47 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) relea
 window.addEventListener('blur', releaseTricks);
 
 function renderFxPads(box) {
+  // 押している間に出る、左右・上下の目印
+  const guide = document.createElement('div');
+  guide.className = 'guide';
+  guide.innerHTML = '<div class="gx"></div><div class="gy"></div><div class="lx"></div><div class="ly"></div><div class="gd"></div>';
+  const show = (t, x0, y0, x, y) => {
+    const r = box.getBoundingClientRect(), set = (sel, k, v) => { guide.querySelector(sel).style[k] = v + 'px'; };
+    guide.classList.add('on');
+    set('.gx', 'top', y0 - r.top); set('.gy', 'left', x0 - r.left);
+    guide.querySelector('.lx').textContent = '← ' + t.x + ' →'; guide.querySelector('.ly').textContent = '↑ ' + t.y + (t.up ? '' : ' ↓');
+    guide.classList.toggle('low', y0 - r.top > r.height / 2); guide.classList.toggle('right', x0 - r.left > r.width / 2);
+    set('.gd', 'left', clamp(x - r.left, 0, r.width)); set('.gd', 'top', clamp(y - r.top, 0, r.height));
+  };
   for (const t of TRICKS) {
     const el = document.createElement('div');
     el.className = 'pad fx'; el.dataset.trick = t.id;
-    el.innerHTML = `<span class="fn">${t.name}</span><span class="fh">${t.hint}</span>`;
+    el.innerHTML = `<span class="fn">${t.name}</span><span class="fh">${t.hint}</span><span class="fc"></span>`;
     let id = null, x0 = 0, y0 = 0;
     const up = () => {
       if (id == null) return;
       id = null; el.classList.remove('held'); fx.held.delete(t.id); trickUp(t.id);
+      if (!fx.held.size) guide.classList.remove('on');
     };
     el.addEventListener('pointerdown', e => {
       e.preventDefault(); if (id != null || rec) return;
       id = e.pointerId; x0 = e.clientX; y0 = e.clientY;
       try { el.setPointerCapture(id); } catch (_) {}
       el.classList.add('held'); fx.held.set(t.id, up); trickDown(t.id);
+      show(t, x0, y0, x0, y0);
     });
-    el.addEventListener('pointermove', e => { if (e.pointerId === id) fxMove(t.id, e.clientX - x0, e.clientY - y0); });
+    el.addEventListener('pointermove', e => {
+      if (e.pointerId !== id) return;
+      // 端のパッドでも両方向に最後まで動かせるよう、画面の端までの余りに合わせる。少しのぶれは無視する
+      const norm = (d, room) => { const v = d / clamp(room - 12, 34, 110), a = Math.abs(v); return a < 0.12 ? 0 : Math.sign(v) * Math.min(1, (a - 0.12) / 0.88); };
+      const dx = e.clientX - x0, dy = y0 - e.clientY;
+      fxMove(t.id, norm(dx, dx < 0 ? x0 : innerWidth - x0), norm(dy, dy > 0 ? 200 : innerHeight - y0), dx);
+      show(t, x0, y0, e.clientX, e.clientY);
+    });
     ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => el.addEventListener(ev, e => { if (e.pointerId === id) up(); }));
     box.appendChild(el);
   }
+  box.appendChild(guide);
 }
 
 // ===================== 技 =====================
@@ -1145,18 +1224,9 @@ function trickDown(name) {
   } else if (name === 'renda') {
     const own = parts.includes(lastPlayed) && lastPlayed.id === state.selected;
     tricks.rendaPart = own ? lastPlayed : partById.get(state.selected) || null;   // 選んでいるパートを連打
-    tricks.rendaNote = own ? lastNote : 0;
+    tricks.rendaNote = tricks.rendaBase = own ? lastNote : 0;
+    tricks.rendaPer = state.tempo <= 100 ? 2 : 1;
     tricks.renda = !!tricks.rendaPart;
-  } else if (name === 'tape') {
-    if (!state.playing) return;
-    tricks.tape = true; tricks.tapeStopped = false;
-    tricks.tapeStart = ctx.currentTime;
-    for (const v of voices) {
-      const pr = v.src.playbackRate;
-      pr.cancelScheduledValues(ctx.currentTime);
-      pr.setValueAtTime(pr.value, ctx.currentTime);
-      pr.linearRampToValueAtTime(0.02, ctx.currentTime + TAPE_SEC);
-    }
   }
 }
 function trickUp(name) {
@@ -1165,17 +1235,9 @@ function trickUp(name) {
     if (!tricks.break) return;
     tricks.break = false;
     if (state.playing) tricks.breakRelease = true;
-    else { for (const p of parts) p.mute.gain.setTargetAtTime(1, ctx.currentTime, 0.01); fx.verb.gain.setTargetAtTime(0, ctx.currentTime, 0.05); setBreakLook(false); }
+    else { for (const p of parts) p.mute.gain.setTargetAtTime(1, ctx.currentTime, 0.01); fx.verb.gain.setTargetAtTime(0, ctx.currentTime, 0.05); clearTone(ctx.currentTime); setBreakLook(false); }
   } else if (name === 'renda') {
     tricks.renda = false;
-  } else if (name === 'tape') {
-    if (!tricks.tape) return;
-    tricks.tape = false; tricks.tapeStopped = false;
-    for (const v of voices) { try { v.src.stop(); } catch (e) {} }
-    // 次の小節の頭から、元の速さで再開
-    step = (Math.ceil(step / 16) * 16) % STEPS;
-    nextTime = ctx.currentTime + 0.05;
-    timeline.length = 0;
   }
 }
 
