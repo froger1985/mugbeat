@@ -222,8 +222,8 @@ function scheduler() {
     timeline.push({ t: t0, step, dur });
     if (timeline.length > 96) timeline.shift();
 
-    // ブレイクを離したら、次の拍の頭で戻す
-    if (tricks.breakRelease && step % 4 === 0) {
+    // ブレイクを離したら、次の小節の頭で戻す
+    if (tricks.breakRelease && step % 16 === 0) {
       for (const p of parts) p.mute.gain.setValueAtTime(1, t0);
       tricks.breakRelease = false;
       visual(t0, () => setBreakLook(false));
