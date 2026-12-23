@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#15161a">
 <title>Mugbeat 音だけ版</title>
-<link rel="stylesheet" href="style.css?v=20261223a">
+<link rel="stylesheet" href="style.css?v=20261223b">
 </head>
 <body>
 
@@ -23,10 +23,10 @@
   <!-- 全体操作 -->
   <header class="top">
     <button id="play" class="chip play" aria-label="再生">▶</button>
+    <button id="genreBtn" class="chip"><span class="l">曲調</span><span class="v" id="genreName"></span></button>
     <div class="chip scrub" id="tempo" data-label="はやさ"></div>
     <div class="chip scrub" id="swing" data-label="はね"></div>
     <div class="chip scrub" id="quant" data-label="寄せ"></div>
-    <button id="metro" class="chip toggle on" aria-label="メトロノーム">♩</button>
     <button id="undo" class="chip" aria-label="取り消し"><svg viewBox="0 0 24 24"><path d="M20 12H5M11 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <button id="pocketBtn" class="chip" aria-label="ポケット"><svg viewBox="0 0 24 24"><path d="M4 7h16l-1.5 12a2 2 0 0 1-2 1.8h-9a2 2 0 0 1-2-1.8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8 7V5.5a4 4 0 0 1 8 0V7" fill="none" stroke="currentColor" stroke-width="2"/></svg><span id="pocketCount">0</span></button>
   </header>
@@ -36,6 +36,7 @@
     <div class="pop-label" id="popLabel"></div>
     <input type="range" id="popRange">
     <div class="pop-val" id="popVal"></div>
+    <button id="metro" class="chip toggle on" aria-label="メトロノーム">♩</button>
   </div>
 
   <!-- パート一覧（見るだけのマス目つき） -->
@@ -89,13 +90,23 @@
   <div class="toast" id="toast"></div>
 </main>
 
+<!-- 曲調をえらぶ -->
+<div id="genreSheet" class="overlay sheet hidden">
+  <div class="sheet-head">
+    <div class="sheet-title">曲調</div>
+    <button id="genreClose" class="chip">とじる</button>
+  </div>
+  <p class="sheet-note">ドラム・ベース・メロディと、はやさが変わります。録った音はそのまま残ります。← でもどせます。</p>
+  <div id="genres" class="genres"></div>
+</div>
+
 <!-- ポケット（録った音のカード） -->
 <div id="pocket" class="overlay sheet hidden">
   <div class="sheet-head">
     <div class="sheet-title">ポケット</div>
     <button id="pocketClose" class="chip">とじる</button>
   </div>
-  <p class="sheet-note">タップで試し聞き。「パートへ」でパッドに入れる。録った音はこのiPhoneの中だけに保存されます。</p>
+  <p class="sheet-note">タップで試し聞き。「パートへ」で新しいパッドに、「さしかえ」で今あるパートの音に使う。録った音はこのiPhoneの中だけに保存されます。</p>
   <div id="cards" class="cards"></div>
 </div>
 
@@ -114,7 +125,8 @@
   </div>
 </div>
 
-<script src="app.js?v=20261223a"></script>
-<script src="nozoom.js?v=20261223a"></script>
+<script src="genres.js?v=20261223b"></script>
+<script src="app.js?v=20261223b"></script>
+<script src="nozoom.js?v=20261223b"></script>
 </body>
 </html>

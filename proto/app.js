@@ -39,6 +39,7 @@ const sliderSpec = (s, p) => (s.key === 'nagasa' && p && isSustain(p)) ? YOIN : 
 
 // ===================== 状態 =====================
 const state = {
+  genre: null,          // 曲調
   tempo: 90,
   swing: 0.2,
   quant: 1,
@@ -148,7 +149,8 @@ function createPart(cardId, opts = {}) {
   const p = {
     id: opts.id || ('p' + (++partCounter)),
     cardId, inst,
-    semi: opts.semi != null ? opts.semi : initialSemi(inst, card.freq),
+    role: opts.role || null,      // 曲調のどの役か（録って足したパートは null）
+    semi: opts.semi != null ? opts.semi : initialSemi(inst, card),
     komori: opts.komori != null ? opts.komori : INSTRUMENTS[inst].komori,
     hibiki: opts.hibiki != null ? opts.hibiki : 0.15,
     nagasa: opts.nagasa != null ? opts.nagasa : 1,
@@ -170,12 +172,25 @@ function createPart(cardId, opts = {}) {
   return p;
 }
 
-function initialSemi(inst, freq) {
-  const t = INSTRUMENTS[inst].target;
+function initialSemi(inst, card) {
+  if (tuneOf(card, inst) != null) return 0;                       // 高さをそろえた音は、0 が「ド」
+  const t = INSTRUMENTS[inst].target, freq = card.freq;
   if (!t || !freq) return 0;
   const lowMax = (inst === 'kick' || inst === 'bass') ? 0 : 12;   // キック・ベースは上げない
   return clamp(Math.round(12 * Math.log2(t / freq)), -24, lowMax);
 }
+// 高さをそろえる：録った音を「ド」に合わせるための半音の数（細かいずれも含む）。はっきりしない音は null
+function tuneOf(card, inst) {
+  if (!card || !card.pitch || !KEYBOARD_INSTS.includes(inst)) return null;
+  const goal = inst === 'bass' ? 130.813 : 523.251, low = inst === 'bass' ? -42 : -30;
+  const x = 12 * Math.log2(261.626 / card.pitch);
+  let t = x - 12 * Math.round(x / 12);                            // いちばん近い「ド」
+  t += 12 * Math.round((12 * Math.log2(goal / card.pitch) - t) / 12);   // 楽器らしい高さの「ド」へ
+  while (t < low) t += 12;                                        // 変えすぎると音がぼやけるので、ほどほどに
+  while (t > 12) t -= 12;
+  return t;
+}
+const rateOf = (p, note) => Math.pow(2, (p.semi + note + (tuneOf(cards.get(p.cardId), p.inst) || 0)) / 12);
 
 function applyParams(p, smooth = true) {
   const now = ctx.currentTime;
@@ -184,7 +199,7 @@ function applyParams(p, smooth = true) {
   set(p.send.gain, p.hibiki);
   set(p.onoff.gain, p.on ? 1 : 0);
   // 鳴っている途中の音にも、たかさを反映
-  for (const v of voices) if (v.part === p) v.src.playbackRate.setTargetAtTime(Math.pow(2, (p.semi + v.note) / 12) * tapeFactorAt(now), now, 0.015);
+  for (const v of voices) if (v.part === p) v.src.playbackRate.setTargetAtTime(rateOf(p, v.note) * tapeFactorAt(now), now, 0.015);
 }
 
 // ===================== 鳴らす =====================
@@ -251,7 +266,7 @@ function startNote(p, when, opts = {}) {
   const card = cards.get(p.cardId);
   if (!card) return null;
   const note = opts.note || 0, sus = sustainOf(card);
-  const base = Math.pow(2, (p.semi + note) / 12);
+  const base = rateOf(p, note);
   const src = ctx.createBufferSource(), env = ctx.createGain();
   src.buffer = sus.buffer;
   src.loop = true; src.loopStart = sus.loopStart; src.loopEnd = sus.loopEnd;
@@ -282,7 +297,7 @@ function playPart(p, when, opts = {}) {
     return;
   }
   const note = opts.note || 0;
-  const base = Math.pow(2, (p.semi + note) / 12);
+  const base = rateOf(p, note);
   const rate = base * (opts.rateMul || 1);
   const src = ctx.createBufferSource();
   src.buffer = card.buffer;
@@ -334,6 +349,7 @@ function scheduler() {
 function schedulerBody() {
   const horizon = ctx.currentTime + LOOKAHEAD;
   while (nextTime < horizon) {
+    if (pendingGenre && step % 16 === 0) commitGenre();                    // 曲調は小節の頭で切り替える
     const f = tapeFactorAt(nextTime);
     if (f < 0.06) { tricks.tapeStopped = true; break; }
     const dur = stepDur() / f;
@@ -400,6 +416,7 @@ function startLoop() {
 }
 function stopLoop() {
   state.playing = false; clearInterval(timer);
+  if (pendingGenre) commitGenre();
   for (const v of voices) { try { v.src.stop(); } catch (e) {} }
   $('playhead').style.display = 'none';
   $('play').classList.remove('on'); $('play').textContent = '▶';
@@ -452,12 +469,13 @@ function flashDot(pid, col) {
 // ===================== 取り消し =====================
 function snapshot() {
   return {
-    selected: state.selected,
-    parts: parts.map(p => ({ id: p.id, cardId: p.cardId, inst: p.inst, semi: p.semi, komori: p.komori, hibiki: p.hibiki, nagasa: p.nagasa, yoin: p.yoin, on: p.on, events: p.events.map(e => ({ pos: e.pos, note: e.note || 0, len: e.len || 1 })) })),
+    selected: state.selected, genre: state.genre, tempo: state.tempo, swing: state.swing,
+    parts: parts.map(p => ({ id: p.id, role: p.role, cardId: p.cardId, inst: p.inst, semi: p.semi, komori: p.komori, hibiki: p.hibiki, nagasa: p.nagasa, yoin: p.yoin, on: p.on, events: p.events.map(e => ({ pos: e.pos, note: e.note || 0, len: e.len || 1 })) })),
   };
 }
 function pushUndo() { undoStack.push(snapshot()); if (undoStack.length > 100) undoStack.shift(); }
 function undo() {
+  if (pendingGenre) { pendingGenre = null; renderGenre(); toast('曲調の切り替えをやめました'); return; }
   const s = undoStack.pop();
   if (!s) { toast('もどせる手はありません'); return; }
   const keep = new Set(s.parts.map(x => x.id));
@@ -465,12 +483,16 @@ function undo() {
   parts = s.parts.filter(x => cards.has(x.cardId)).map(x => {
     let p = partById.get(x.id);
     if (!p) p = createPart(x.cardId, x);
-    Object.assign(p, { cardId: x.cardId, inst: x.inst, semi: x.semi, komori: x.komori, hibiki: x.hibiki, nagasa: x.nagasa, yoin: x.yoin, on: x.on, events: x.events.map(e => ({ ...e })) });
+    Object.assign(p, { role: x.role, cardId: x.cardId, inst: x.inst, semi: x.semi, komori: x.komori, hibiki: x.hibiki, nagasa: x.nagasa, yoin: x.yoin, on: x.on, events: x.events.map(e => ({ ...e })) });
     p.mute.gain.cancelScheduledValues(ctx.currentTime);
     p.mute.gain.setValueAtTime(tricks.break && p.inst !== 'kick' ? 0 : 1, ctx.currentTime);
     applyParams(p);
     return p;
   });
+  if (s.genre !== state.genre) {          // 曲調ごと戻すときだけ、はやさ・はねも戻す
+    state.genre = s.genre; state.tempo = s.tempo; state.swing = s.swing;
+    drawScrubs(); renderGenre();
+  }
   state.selected = parts.some(p => p.id === s.selected) ? s.selected : (parts[0] && parts[0].id) || null;
   renderAll();
   if (edPart) { edPart = partById.get(edPart.id); renderEditor(); }
@@ -553,7 +575,7 @@ function stopRec() {
     toast(`${card.name}：${INSTRUMENTS[card.inst].name}にしました`);
   } else {
     renderPocketCount();
-    toast(`ポケットに入れました（パッドは${MAX_PARTS}つまで）`, 2400);
+    toast('ポケットに入れました。右上の袋から「さしかえ」で使えるよ', 3000);
   }
 }
 
@@ -609,85 +631,76 @@ function analyze(data, sr) {
   return { freq, inst };
 }
 
-// ===================== 最初から入っている音（キック・スネア・ハイハット・ベース） =====================
-// 計算で直接作る（iPhoneで別の音の部屋 OfflineAudioContext を使わないため）
-function renderDrum(kind) {
-  const sr = ctx.sampleRate;
-  const len = Math.floor(sr * (kind === 'kick' ? 0.45 : kind === 'snare' ? 0.3 : 0.12));
-  const out = new Float32Array(len);
-  const hp = (fc) => {           // かんたんな高い音だけ通すフィルター
-    const rc = 1 / (2 * Math.PI * fc), dt = 1 / sr, a = rc / (rc + dt);
-    let px = 0, py = 0;
-    return x => { const y = a * (py + x - px); px = x; py = y; return y; };
-  };
-  if (kind === 'kick') {
-    let ph = 0;
-    for (let i = 0; i < len; i++) {
-      const t = i / sr;
-      const f = 45 + (160 - 45) * Math.exp(-t / 0.04);
-      ph += 2 * Math.PI * f / sr;
-      out[i] = Math.sin(ph) * Math.exp(-t * 16);
-    }
-  } else if (kind === 'snare') {
-    const h = hp(1500);
-    for (let i = 0; i < len; i++) {
-      const t = i / sr;
-      const tri = 2 * Math.abs(2 * ((t * 190) % 1) - 1) - 1;
-      out[i] = h(Math.random() * 2 - 1) * 0.8 * Math.exp(-t * 31) + tri * 0.7 * Math.exp(-t * 69);
-    }
-  } else {
-    const h1 = hp(7000), h2 = hp(7000);
-    for (let i = 0; i < len; i++) {
-      const t = i / sr;
-      out[i] = h2(h1(Math.random() * 2 - 1)) * Math.exp(-t * 115);
-    }
-  }
-  let pk = 0; for (let i = 0; i < len; i++) pk = Math.max(pk, Math.abs(out[i]));
-  const level = { kick: 0.9, snare: 0.6, hat: 0.3 }[kind];
-  for (let i = 0; i < len; i++) out[i] = out[i] / (pk || 1) * level;
-  return out;
-}
+// ===================== 曲調（プリセット） =====================
+const { GENRES, ROLES, renderSound, detectPitch } = window.MUG;
+const genreById = id => GENRES.find(g => g.id === id);
+let pendingGenre = null;
 
-// ベース：丸くて低い「ド」。iPhoneのスピーカーでも聞こえるよう、倍音を少し足す。
-// 1周期をぴったり整数にして、押している間もつなぎ目なしでくり返せるようにする
-function renderBass() {
-  const sr = ctx.sampleRate, period = Math.round(sr / 65.406);
-  const loopStart = period * Math.round(0.6 * sr / period), len = loopStart + period * 16;
-  const amps = [1, 0.7, 0.45, 0.28, 0.16, 0.09, 0.05];
-  const out = new Float32Array(len);
-  let pk = 0;
-  for (let i = 0; i < len; i++) {
-    const t = i / sr, ph = 2 * Math.PI * (i % period) / period;
-    let v = 0;
-    for (let h = 0; h < amps.length; h++) v += amps[h] * (1 + 0.8 * Math.exp(-t * 14) * h / amps.length) * Math.sin(ph * (h + 1));
-    out[i] = v * Math.min(1, t / 0.004) * (0.7 + 0.3 * Math.exp(-t * 12));
-    pk = Math.max(pk, Math.abs(out[i]));
+// その曲調の音を用意する（初めて選んだときだけ作る）
+function prepareGenre(g) {
+  for (const role of ROLES) {
+    const id = `g-${g.id}-${role}`;
+    if (cards.has(id)) continue;
+    const r = renderSound(role, g.sound[role], ctx.sampleRate);
+    const card = addCard(r.data, ctx.sampleRate, null, { id, name: INSTRUMENTS[role].name, inst: role, genre: g.id });
+    if (r.loopEnd) card.sus = { buffer: card.buffer, loopStart: r.loopStart, loopEnd: r.loopEnd };
   }
-  for (let i = 0; i < len; i++) out[i] *= 0.55 / pk;
-  return { data: out, loopStart: loopStart / sr, loopEnd: len / sr };
 }
-const BASS = { id: 'b-bass', name: 'ベース', inst: 'bass' };
-const BASS_LINE = [                       // 高さは鍵盤と同じ（0=ド、7=ソ、9=ラ）
-  { pos: 0, note: 0, len: 3 }, { pos: 6, note: 0, len: 2 }, { pos: 10, note: 0, len: 2 }, { pos: 14, note: 7, len: 2 },
-  { pos: 16, note: 0, len: 3 }, { pos: 22, note: 0, len: 2 }, { pos: 26, note: 9, len: 2 }, { pos: 28, note: 7, len: 3 },
-];
-
-const DRUMS = [
-  { id: 'b-kick',  name: 'キック',     inst: 'kick',  steps: [0, 8, 16, 24] },                  // 1・3拍
-  { id: 'b-snare', name: 'スネア',     inst: 'snare', steps: [4, 12, 20, 28] },                 // 2・4拍
-  { id: 'b-hat',   name: 'ハイハット', inst: 'hat',   steps: [...Array(16)].map((_, i) => i * 2) }, // 8分
-];
-async function setupPresets() {
-  for (const dr of DRUMS) addCard(renderDrum(dr.inst), ctx.sampleRate, null, dr);
-  for (const dr of DRUMS) {
-    const p = createPart(dr.id, { semi: 0, komori: 0, hibiki: dr.inst === 'snare' ? 0.15 : 0, events: dr.steps.map(pos => ({ pos })) });
-    parts.push(p);
+function chooseGenre(id) {
+  const g = genreById(id);
+  if (id === state.genre && !pendingGenre) { toast(`いま ${g.name} です`); return; }
+  prepareGenre(g);
+  pendingGenre = g;
+  if (state.playing) { renderGenre(); toast(`次の小節から ${g.name}`); }
+  else commitGenre();
+}
+function commitGenre() {
+  const g = pendingGenre; pendingGenre = null;
+  pushUndo();
+  applyGenre(g);
+  toast(g.name, 1000);
+}
+// ドラム・ベース・メロディを入れ替える。録った音のパートはそのまま。
+// 録った音に差し替えてある役は、音は残してパターンだけ新しくする
+function applyGenre(g) {
+  let full = false;
+  ROLES.forEach((role, i) => {
+    const cardId = `g-${g.id}-${role}`, fx = g.fx[role] || {};
+    let p = parts.find(x => x.role === role);
+    if (!p) {
+      if (parts.length >= MAX_PARTS) { full = true; return; }
+      p = createPart(cardId, { inst: role, role, semi: 0, komori: 0, hibiki: 0 });
+      const at = parts.findIndex(x => !x.role || ROLES.indexOf(x.role) > i);
+      parts.splice(at < 0 ? parts.length : at, 0, p);
+    }
+    p.events = g[role].map(e => ({ ...e }));
+    if (cards.get(p.cardId).builtin) {
+      Object.assign(p, { cardId, inst: role, semi: 0, komori: 0, nagasa: 1, hibiki: fx.hibiki || 0, yoin: fx.yoin || 0.3 });
+      applyParams(p);
+    }
+    if (tricks.break && p.inst !== 'kick') p.mute.gain.setTargetAtTime(0, ctx.currentTime, 0.01);
+  });
+  state.genre = g.id; state.tempo = g.tempo; state.swing = g.swing;
+  if (!parts.some(p => p.id === state.selected)) state.selected = parts[0].id;
+  drawScrubs(); renderGenre(); renderAll();
+  if (tricks.break) setBreakLook(true);
+  if (edPart) renderEditor();
+  if (full) toast('パッドがいっぱいで、入らない音がありました', 2400);
+}
+function renderGenre() {
+  const g = pendingGenre || genreById(state.genre);
+  $('genreName').textContent = g ? g.short : '';
+  $('genreBtn').classList.toggle('waiting', !!pendingGenre);
+  const box = $('genres');
+  box.innerHTML = '';
+  for (const x of GENRES) {
+    const b = document.createElement('button');
+    b.className = 'genre' + (g && x.id === g.id ? ' on' : '');
+    b.dataset.id = x.id;
+    b.innerHTML = `<span class="gn">${x.name}</span><span class="gt">はやさ ${x.tempo}</span><span class="ga">${x.about}</span>`;
+    b.addEventListener('click', () => { $('genreSheet').classList.add('hidden'); chooseGenre(x.id); });
+    box.appendChild(b);
   }
-  const b = renderBass();
-  const card = addCard(b.data, ctx.sampleRate, null, BASS);
-  card.sus = { buffer: card.buffer, loopStart: b.loopStart, loopEnd: b.loopEnd };
-  parts.push(createPart(BASS.id, { semi: 0, komori: 0, hibiki: 0, yoin: 0.15, events: BASS_LINE }));
-  state.selected = parts[0].id;
 }
 
 // ===================== ポケット（カード） =====================
@@ -695,7 +708,7 @@ function addCard(data, sr, saved, builtin) {
   const buffer = ctx.createBuffer(1, data.length, sr);
   buffer.getChannelData(0).set(data);
   if (builtin) {
-    const card = { id: builtin.id, num: 0, name: builtin.name, inst: builtin.inst, freq: null, buffer, data, sr, created: 0, builtin: true };
+    const card = { id: builtin.id, num: 0, name: builtin.name, inst: builtin.inst, freq: null, buffer, data, sr, created: 0, builtin: true, genre: builtin.genre };
     cards.set(card.id, card);
     return card;
   }
@@ -704,7 +717,7 @@ function addCard(data, sr, saved, builtin) {
   if (saved) cardCounter = Math.max(cardCounter, num);
   const card = {
     id: saved ? saved.id : 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-    num, name: '音' + num, inst: a.inst, freq: a.freq, buffer, data, sr,
+    num, name: '音' + num, inst: a.inst, freq: a.freq, pitch: detectPitch(data, sr), buffer, data, sr,
     created: saved ? saved.created : Date.now(),
   };
   cards.set(card.id, card);
@@ -716,24 +729,37 @@ function renderPocketCount() { $('pocketCount').textContent = [...cards.values()
 function renderPocket() {
   const box = $('cards');
   box.innerHTML = '';
-  const list = [...cards.values()].sort((a, b) => b.created - a.created);   // 最初から入っている音は最後
+  const list = [...cards.values()].filter(c => !c.builtin || c.genre === state.genre).sort((a, b) => b.created - a.created);   // 最初から入っている音は最後
   if (!list.length) { box.innerHTML = '<div class="empty">まだ音がありません。<br>赤い「音をとる」で録ってね</div>'; return; }
   for (const c of list) {
     const el = document.createElement('div');
     el.className = 'card';
     el.innerHTML = `
       <div class="top2"><div class="sq" style="background:${INSTRUMENTS[c.inst].color}"></div>
-        <div><div class="nm">${c.name}</div><div class="meta">${c.builtin ? 'さいしょから入っている音' : INSTRUMENTS[c.inst].name + '・' + c.buffer.duration.toFixed(2) + '秒'}</div></div></div>
-      <div class="btns"><button class="use">パートへ</button>${c.builtin ? '' : '<button class="x" aria-label="消す">✕</button>'}</div>`;
+        <div><div class="nm">${c.name}</div><div class="meta">${c.builtin ? genreById(c.genre).name + 'の音' : INSTRUMENTS[c.inst].name + '・' + c.buffer.duration.toFixed(2) + '秒'}</div></div></div>
+      <div class="btns"><button class="use">パートへ</button><button class="swap">さしかえ</button>${c.builtin ? '' : '<button class="x" aria-label="消す">✕</button>'}</div>`;
     el.querySelector('.sq').addEventListener('click', () => previewCard(c));
     el.querySelector('.nm').addEventListener('click', () => previewCard(c));
     el.querySelector('.use').addEventListener('click', () => {
-      if (parts.length >= MAX_PARTS) { toast(`パッドは${MAX_PARTS}つまで。パートを✕で消してね`, 2400); return; }
+      if (parts.length >= MAX_PARTS) { toast(`パッドは${MAX_PARTS}つまで。「さしかえ」なら使えるよ`, 2600); return; }
       pushUndo();
       const p = createPart(c.id);
       parts.push(p); state.selected = p.id;
       renderAll(); closePocket();
       playPart(p, ctx.currentTime + 0.02);
+    });
+    // さしかえ：パターンはそのままで、音だけこのカードにする
+    el.querySelector('.swap').addEventListener('click', () => {
+      const btns = el.querySelector('.btns');
+      btns.classList.add('choose');
+      btns.innerHTML = '<div class="q">どのパートの音にする？</div>';
+      for (const p of parts) {
+        const cur = cards.get(p.cardId), b = document.createElement('button');
+        b.style.background = INSTRUMENTS[p.inst].color;
+        b.textContent = INSTRUMENTS[p.inst].name + (cur.builtin ? '' : `（${cur.name}）`);
+        b.addEventListener('click', () => { swapSound(p, c); closePocket(); });
+        btns.appendChild(b);
+      }
     });
     if (!c.builtin) el.querySelector('.x').addEventListener('click', () => {
       if (parts.some(p => p.cardId === c.id)) { toast('パートで使っている音は消せません'); return; }
@@ -742,6 +768,18 @@ function renderPocket() {
     });
     box.appendChild(el);
   }
+}
+function swapSound(p, c) {
+  if (p.cardId === c.id) return;
+  pushUndo();
+  p.cardId = c.id;
+  p.semi = c.builtin ? 0 : initialSemi(p.inst, c);
+  p.komori = c.builtin ? 0 : INSTRUMENTS[p.inst].komori;
+  applyParams(p);
+  state.selected = p.id;
+  renderAll();
+  if (!state.playing) playPart(p, ctx.currentTime + 0.02);
+  toast(`${INSTRUMENTS[p.inst].name}を「${c.name}」の音にしました`, 1800);
 }
 function previewCard(c) {
   const s = ctx.createBufferSource(); s.buffer = c.buffer; s.connect(mixBus); s.start();
@@ -973,7 +1011,7 @@ function renderParts() {
       if (state.selected !== p.id) { selectPart(p.id); return; }
       pushUndo();
       p.inst = INST_ORDER[(INST_ORDER.indexOf(p.inst) + 1) % INST_ORDER.length];
-      p.semi = initialSemi(p.inst, card.freq);
+      p.semi = initialSemi(p.inst, card);
       p.komori = INSTRUMENTS[p.inst].komori;
       if (tricks.break) p.mute.gain.setTargetAtTime(p.inst === 'kick' ? 1 : 0, ctx.currentTime, 0.01);
       applyParams(p);
@@ -1184,6 +1222,8 @@ function renderPads() {
 }
 
 // ---- はやさ・はね・寄せ（上下になぞって変える） ----
+const scrubDraws = [];
+function drawScrubs() { for (const d of scrubDraws) d(); }
 // 押すとバーが出てきて変えられる。しばらく触らなければ消える
 let popHide = null, popFor = null;
 function makeScrub(id, label, get, set, min, max, stepv, fmt) {
@@ -1191,13 +1231,14 @@ function makeScrub(id, label, get, set, min, max, stepv, fmt) {
   el.innerHTML = `<span class="l">${label}</span><span class="v"></span>`;
   const v = el.querySelector('.v');
   const draw = () => { v.textContent = fmt(get()); };
-  draw();
+  draw(); scrubDraws.push(draw);
   el.addEventListener('click', () => {
     if (popFor === id) { hidePop(); return; }
     popFor = id;
     document.querySelectorAll('.scrub').forEach(x => x.classList.toggle('active', x === el));
     const pop = $('pop'), range = $('popRange');
     $('popLabel').textContent = label;
+    $('metro').classList.toggle('hidden', id !== 'tempo');      // メトロノームは「はやさ」の中
     range.min = min; range.max = max; range.step = stepv; range.value = get();
     $('popVal').textContent = fmt(get());
     range.oninput = () => { set(+(+range.value).toFixed(2)); draw(); $('popVal').textContent = fmt(get()); armPop(); };
@@ -1244,7 +1285,9 @@ function setupXY() {
 // ===================== つなぐ =====================
 function bindUI() {
   $('play').addEventListener('click', async () => { await resumeAudio(); state.playing ? stopLoop() : startLoop(); });
-  $('metro').addEventListener('click', () => { state.metro = !state.metro; $('metro').classList.toggle('on', state.metro); toast('メトロノーム ' + (state.metro ? 'オン' : 'オフ'), 900); });
+  $('genreBtn').addEventListener('click', () => { hidePop(); renderGenre(); $('genreSheet').classList.remove('hidden'); });
+  $('genreClose').addEventListener('click', () => $('genreSheet').classList.add('hidden'));
+  $('metro').addEventListener('click', () => { armPop(); state.metro = !state.metro; $('metro').classList.toggle('on', state.metro); toast('メトロノーム ' + (state.metro ? 'オン' : 'オフ'), 900); });
   $('undo').addEventListener('click', undo);
   $('pocketBtn').addEventListener('click', openPocket);
   $('pocketClose').addEventListener('click', closePocket);
@@ -1317,7 +1360,8 @@ $('startBtn').addEventListener('click', async () => {
   const s = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination); s.start();
   await resumeAudio();
   bindUI();
-  await setupPresets();
+  prepareGenre(GENRES[0]);
+  applyGenre(GENRES[0]);
   await loadCards();
   renderAll();
   $('start').remove();
@@ -1325,5 +1369,5 @@ $('startBtn').addEventListener('click', async () => {
 });
 
 // テスト用の入口（画面には出ない）
-window.__mug = { sustainOf, trimAndNormalize, analyze, voices, state, get parts() { return parts; }, cards, addCard: (d, sr) => addCard(d, sr), createPart, renderAll, get ctx() { return ctx; }, posAt };
+window.__mug = { tuneOf, rateOf, chooseGenre, swapSound, undo, master: () => limiter, sustainOf, trimAndNormalize, analyze, voices, state, get parts() { return parts; }, cards, addCard: (d, sr) => addCard(d, sr), createPart, renderAll, get ctx() { return ctx; }, posAt };
 })();
