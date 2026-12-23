@@ -65,12 +65,12 @@
 <div id="start"><p>1小節・4パートだけの曲</p><button id="go">タップしてはじめる</button><p>音が出ないときは、<br>マナーモードを切ってね</p></div>
 <div id="toast"></div>
 
-<script src="../songs/dsp.js?v=3"></script>
-<script src="../songs/simple.js?v=3"></script>
+<script src="../songs/dsp.js?v=4"></script>
+<script src="../songs/simple.js?v=4"></script>
 <script>
 (() => {
 'use strict';
-const V = '?v=3', $ = id => document.getElementById(id), clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const V = '?v=4', $ = id => document.getElementById(id), clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const { fit, under, read, strong, drumsOf, deg, undeg } = SIMPLEKIT;
 const KANA = ['ド', 'レ', 'ミ', 'ファ', 'ソ', 'ラ', 'シ'], NEXT = { r1: ['.', 'K', 'S', 'B', 's'], r2: ['.', 'H', 'O', 'P', 'h'] };
 const COLOR = { K: '#ff9f43', S: '#ffd84d', H: '#4cc9f0', O: '#7fe3ff', P: '#c9d3e6' };

@@ -30,7 +30,8 @@ iPhoneのブラウザで動くWebアプリ。子供といっしょに遊べる�
 ## 報告のしかた
 
 - 改修が終わったら、毎回かならず確認用のURLを伝える
-  - 音だけ版：https://froger1985.github.io/mugbeat/proto/
+  - 新しい音だけ版：https://froger1985.github.io/mugbeat/proto2/
+  - 前の音だけ版：https://froger1985.github.io/mugbeat/proto/
   - 1小節だけの曲（試作）：https://froger1985.github.io/mugbeat/test/simple.html
   - 曲調の聞き比べ：https://froger1985.github.io/mugbeat/test/songs.html
   - マイクのテスト：https://froger1985.github.io/mugbeat/test/mic.html
@@ -41,4 +42,4 @@ iPhoneのブラウザで動くWebアプリ。子供といっしょに遊べる�
 - HTML / CSS / JavaScript（Web Audio API）
 - 公開先：GitHub Pages（https が必要。マイクはhttpsのページでしか使えない）
 - 個人の情報・秘密（APIキーなど）はコード・コミットに書かない
-- `proto/` の js・css を変えたら、`proto/index.html` の `?v=` の番号も変える（iPhoneに古い版が残って、直した所が出ないのを防ぐ）。`songs/` を変えたときは、`test/simple.html` と `test/songs.html` の番号も変える
+- `proto/` の js・css を変えたら、`proto/index.html` の `?v=` の番号も変える（iPhoneに古い版が残って、直した所が出ないのを防ぐ）。`proto2/` も同じ。`songs/` を変えたときは、`proto2/index.html`・`test/simple.html`・`test/songs.html` の番号も変える。`songs/kits.js` の音色やリズムを変えたら、曲ごとの音量も作り直す（`node tools/gains.js` → `songs/gains.js`）

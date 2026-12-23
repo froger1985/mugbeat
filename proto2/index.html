@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#15161a">
+<title>Mugbeat</title>
+<link rel="stylesheet" href="style.css?v=1">
+</head>
+<body>
+<div id="start" class="overlay">
+  <div class="start-title">Mugbeat</div>
+  <div class="start-sub">音だけ版 2</div>
+  <button id="startBtn" class="start-btn">タップしてはじめる</button>
+  <p class="start-note">音が出ないときは、iPhoneのマナーモードを切ってね</p>
+</div>
+
+<main id="app">
+  <header class="top">
+    <button id="play" aria-label="再生">▶</button>
+    <button id="songBtn"><small>曲</small><b id="songName"></b></button>
+    <button id="tempoBtn"><small>はやさ</small><b id="tempoVal"></b></button>
+    <button id="undo" aria-label="もどす"><svg viewBox="0 0 24 24"><path d="M20 12H5M11 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button id="pocketBtn" aria-label="録った音"><svg viewBox="0 0 24 24"><path d="M4 7h16l-1.5 12a2 2 0 0 1-2 1.8h-9a2 2 0 0 1-2-1.8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8 7V5.5a4 4 0 0 1 8 0V7" fill="none" stroke="currentColor" stroke-width="2"/></svg><span id="pocketCount">0</span></button>
+  </header>
+  <div id="pop" class="pop hidden"><span>はやさ</span><input type="range" id="tempo" min="60" max="200" step="1"><b id="popVal"></b></div>
+
+  <!-- 1小節＝16マス。見えているものが、鳴っているもののすべて -->
+  <section id="rows"></section>
+
+  <!-- 選んでいる行を変える -->
+  <section class="rowbar">
+    <span id="selName"></span>
+    <button id="chSound">音をかえる</button>
+    <button id="chBeat">リズムをかえる</button>
+    <button id="addRow">＋ 足す</button>
+  </section>
+
+  <!-- 音をとる（マイク）／たたいて入れる（記録）：名前・アイコン・色を完全に分ける -->
+  <section class="modes">
+    <button id="rec" class="mode rec"><svg viewBox="0 0 24 24"><rect x="8.5" y="2.5" width="7" height="12" rx="3.5" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3.5M8.5 21.5h7" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>音をとる</button>
+    <button id="tap" class="mode tap"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="8" rx="9" ry="3.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 8v8c0 1.9 4 3.5 9 3.5s9-1.6 9-3.5V8" fill="none" stroke="currentColor" stroke-width="2"/></svg>たたいて入れる</button>
+    <button id="fxBtn" class="mode fx">エフェクト</button>
+  </section>
+
+  <section class="play">
+    <div id="pads"></div>
+    <div id="xy"><i class="xt">ひびく</i><i class="xl">こもる</i><i class="xn" id="xyName"></i><div id="dot"></div></div>
+  </section>
+  <div id="toast"></div>
+</main>
+
+<div id="sheet" class="overlay sheet hidden">
+  <div class="sheet-head"><b id="shTitle"></b><button id="shClose">とじる</button></div>
+  <p id="shNote"></p>
+  <div id="shBody"></div>
+</div>
+
+<script src="../songs/dsp.js?v=4"></script>
+<script src="../songs/simple.js?v=4"></script>
+<script src="../songs/kits.js?v=4"></script>
+<script src="../songs/gains.js?v=4"></script>
+<script src="../songs/pitch.js?v=4"></script>
+<script src="sound.js?v=1"></script>
+<script src="app.js?v=1"></script>
+<script src="../proto/nozoom.js?v=1"></script>
+</body>
+</html>

@@ -1,0 +1,174 @@
+// 音の用意：曲の音（裏の作業役が作る）と、録った音
+(() => {
+'use strict';
+const V = '?v=4', SRK = 44100;
+const mono = (n, sr) => new AudioBuffer({ length: n, numberOfChannels: 1, sampleRate: sr });
+const stereo = ([l, r]) => { const b = new AudioBuffer({ length: l.length, numberOfChannels: 2, sampleRate: SRK }); b.copyToChannel(l, 0); b.copyToChannel(r, 1); return b; };
+
+// ===================== 曲の音 =====================
+const songs = new Map(), percs = new Map(), waiting = new Map();
+let worker = null, onError = () => {};
+function start() {
+  worker = new Worker('../songs/row-worker.js' + V);
+  worker.onerror = e => onError(new Error('音を作れませんでした ' + (e.message || '')));
+  worker.onmessage = e => {
+    const d = e.data;
+    if (d.t === 'song') {
+      const s = { hits: {}, bass: {}, lead: {} };
+      for (const k of ['hits', 'bass', 'lead']) for (const n in d[k]) s[k][n] = stereo(d[k][n]);
+      songs.set(d.id, s); done('song:' + d.id);
+      setTimeout(() => { if (songs.has(d.id)) worker.postMessage({ t: 'rest', id: d.id }); }, waiting.size ? 1500 : 250);
+    } else if (d.t === 'rest') { const s = songs.get(d.id); if (s) for (const n in d.tones) s[d.row][n] = stereo(d.tones[n]); }
+    else { percs.set(d.name, stereo(d.snd)); done('perc:' + d.name); }
+  };
+}
+function done(key) { const w = waiting.get(key) || []; waiting.delete(key); w.forEach(f => f()); }
+const need = (key, has, msg) => has ? Promise.resolve() : new Promise(ok => { if (waiting.has(key)) waiting.get(key).push(ok); else { waiting.set(key, [ok]); worker.postMessage(msg); } });
+const loadSong = id => need('song:' + id, songs.has(id), { t: 'song', id });
+const loadPerc = name => need('perc:' + name, percs.has(name), { t: 'perc', name });
+const load = snd => snd.song ? loadSong(snd.song) : snd.perc ? loadPerc(snd.perc) : Promise.resolve();
+// 使っていない曲の音は忘れる（iPhoneのメモリを使いすぎないように）
+function forget(keep) { for (const id of [...songs.keys()]) if (songs.size > 5 && !keep.has(id)) songs.delete(id); }
+
+// ===================== 録った音 =====================
+const cards = new Map(); let count = 0;
+function trimAndNormalize(data, sr) {
+  let peak = 0;
+  for (let i = 0; i < data.length; i++) { const a = Math.abs(data[i]); if (a > peak) peak = a; }
+  if (peak < 0.01) return null;
+  const th = Math.max(0.02, peak * 0.1);
+  let start = 0; while (start < data.length && Math.abs(data[start]) < th) start++;
+  // 終わり：余韻を残すため、いちばん大きい所の0.5%まで残す。
+  // ただし部屋の雑音のほうが大きいときは、雑音だけの所は切る（基準は最大でも2%）
+  const win = Math.max(1, Math.floor(sr * 0.01));
+  const rms = [];
+  for (let i = 0; i + win <= data.length; i += win) {
+    let q = 0; for (let k = 0; k < win; k++) q += data[i + k] * data[i + k];
+    rms.push(Math.sqrt(q / win));
+  }
+  const quiet = rms.filter(v => v > 0).reduce((m, v) => Math.min(m, v), Infinity);
+  const endTh = Math.min(peak * 0.02, Math.max(peak * 0.005, quiet * 2));
+  let last = rms.length - 1; while (last > 0 && rms[last] < endTh) last--;
+  let end = Math.max(start, Math.min(data.length - 1, (last + 1) * win));
+  start = Math.max(0, start - Math.floor(sr * 0.003));
+  end = Math.min(data.length, end + Math.floor(sr * 0.05));
+  const len = end - start;
+  if (len < sr * 0.02) return null;
+  const gain = 0.9 / peak;
+  const out = new Float32Array(len);
+  const fadeIn = Math.floor(sr * 0.002), fadeOut = Math.min(Math.floor(sr * 0.02), len >> 1);
+  for (let i = 0; i < len; i++) {
+    let g = gain;
+    if (i < fadeIn) g *= i / fadeIn;
+    if (i > len - fadeOut) g *= (len - i) / fadeOut;
+    out[i] = data[start + i] * g;
+  }
+  return out;
+}
+
+// 低い音か高い音かで、どの行に向いているかを決める
+function analyze(data, sr) {
+  const n = Math.min(data.length, Math.floor(sr * 0.15));
+  let zc = 0;
+  for (let i = 1; i < n; i++) if ((data[i - 1] < 0) !== (data[i] < 0)) zc++;
+  const freq = Math.max(30, (zc / 2) * (sr / n));
+  // 長さは、余韻をのぞいた「はっきり聞こえる所」で見る
+  let pk = 0; for (let i = 0; i < data.length; i++) pk = Math.max(pk, Math.abs(data[i]));
+  let e = data.length - 1; while (e > 0 && Math.abs(data[e]) < pk * 0.02) e--;
+  const dur = e / sr;
+  let inst;
+  if (freq < 200) inst = dur < 0.45 ? 'kick' : 'bass';
+  else if (freq < 1200) inst = 'lead';
+  else inst = dur < 0.25 ? 'hat' : 'snare';
+  return { freq, inst };
+}
+
+// 押している間鳴らすための音を作る（余韻をなめらかにくり返す）
+function sustainOf(card) {
+  if (card.sus) return card.sus;
+  const d = card.buffer.getChannelData(0), sr = card.buffer.sampleRate, N = d.length;
+  // 音量の移り変わり（前後10ミリ秒の平均）
+  const w = Math.max(1, Math.floor(sr * 0.01));
+  const sum = new Float64Array(N + 1);
+  for (let i = 0; i < N; i++) sum[i + 1] = sum[i] + d[i] * d[i];
+  const level = i => {
+    const a = Math.max(0, i - w), b = Math.min(N, i + w);
+    return Math.sqrt((sum[b] - sum[a]) / (b - a));
+  };
+  let top = 0, topAt = 0;
+  for (let i = 0; i < N; i += 32) { const v = level(i); if (v > top) { top = v; topAt = i; } }
+  // くり返しの始まり：頭の「チン」が落ち着いた所。遅くても真ん中まで
+  let a = Math.min(topAt + Math.floor(sr * 0.03), N >> 1);
+  while (a < (N >> 1) && level(a) > top * 0.35) a += 32;
+  a = Math.max(Math.min(a, N >> 1), Math.min(N >> 2, w));
+  const base = level(a) || 1e-6;
+  // くり返しの終わり：小さくなりすぎる（雑音が目立つ）手前まで
+  const minLen = Math.min(Math.floor(sr * 0.08), Math.floor((N - a) * 0.7));
+  const last = N - Math.min(Math.floor(sr * 0.025), (N - a) >> 2);
+  let b = a + minLen;
+  while (b < last && level(b) > base * 0.1) b += 32;
+  b = Math.min(b, last);
+  const gain = i => Math.min(10, base / Math.max(level(i), 1e-6));
+  const x = Math.min(a, Math.floor((b - a) * 0.45), Math.floor(sr * 0.12));
+  // うねりにくいよう、波の形がいちばん合う所を終わりにする（最大12ミリ秒ずらす）
+  let corr = -1, bestB = b;
+  const shift = Math.min(Math.floor(sr * 0.012), Math.floor((b - a) * 0.1));
+  for (let m = 0; m <= shift; m++) {
+    let xy = 0, xx = 0, yy = 0;
+    for (let k = 0; k < x; k += 3) {
+      const u = d[b - m - x + k], v = d[a - x + k];
+      xy += u * v; xx += u * u; yy += v * v;
+    }
+    const r = xy / (Math.sqrt(xx * yy) || 1);
+    if (r > corr) { corr = r; bestB = b - m; }
+  }
+  b = bestB; corr = Math.max(0, corr);
+  const buffer = mono(b, sr), out = buffer.getChannelData(0);
+  for (let i = 0; i < b; i++) out[i] = i < a ? d[i] : d[i] * gain(i);
+  // 終わりの部分に、始まりの直前の音を重ねていく
+  for (let k = 0; k < x; k++) {
+    const r = (k + 1) / x, i = b - x + k, j = a - x + k;
+    const c = Math.cos(r * Math.PI / 2), q = Math.sin(r * Math.PI / 2);
+    out[i] = (out[i] * c + d[j] * gain(j) * q) / Math.sqrt(1 + 2 * c * q * corr);   // 重なりで大きくなる分を戻す
+  }
+  let pk = 0; for (let i = a; i < b; i++) pk = Math.max(pk, Math.abs(out[i]));
+  if (pk > 0.95) for (let i = a; i < b; i++) out[i] *= 1 - (1 - 0.95 / pk) * Math.min(1, (i - a) / Math.max(1, x));
+  card.sus = { buffer, loopStart: a / sr, loopEnd: b / sr };
+  return card.sus;
+}
+
+// 録った音の高さを「ド」にそろえる：半音の数。はっきりしない音は null
+function tuneOf(card, low) {
+  if (!card.pitch) return null;
+  const goal = low ? 130.813 : 523.251, min = low ? -42 : -30, x = 12 * Math.log2(261.626 / card.pitch);
+  let t = x - 12 * Math.round(x / 12); t += 12 * Math.round((12 * Math.log2(goal / card.pitch) - t) / 12);
+  while (t < min) t += 12; while (t > 12) t -= 12;
+  return t;
+}
+// 行の中でちょうどいい大きさにする：いちばん大きい所の強さで見る
+function levelOf(data, sr) {
+  const w = Math.floor(sr * 0.12); let best = 1e-6, q = 0; for (let i = 0; i < data.length; i++) { q += data[i] * data[i] - (i >= w ? data[i - w] * data[i - w] : 0); if (i >= Math.min(w, data.length) - 1 && q > best) best = q; }
+  return Math.sqrt(best / Math.min(w, data.length));
+}
+function addCard(data, sr, saved) {
+  const buffer = mono(data.length, sr); buffer.copyToChannel(data, 0);
+  const a = analyze(data, sr), num = saved ? saved.num : ++count; count = Math.max(count, num);
+  const c = { id: saved ? saved.id : 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), num, name: '音' + num, inst: a.inst, freq: a.freq, pitch: detectPitch(data, sr), buffer, data, sr, created: saved ? saved.created : Date.now() };
+  const lv = levelOf(data, sr); c.hitGain = Math.min(0.62, 0.17 / lv); c.toneGain = Math.min(0.4, 0.075 / lv);
+  cards.set(c.id, c); return c;
+}
+// 端末の中だけに保存（前の版と同じ入れ物なので、前に録った音も使える）
+let dbp = null;
+const db = () => dbp || (dbp = new Promise((ok, ng) => { const r = indexedDB.open('mugbeat', 1); r.onupgradeneeded = () => r.result.createObjectStore('cards', { keyPath: 'id' }); r.onsuccess = () => ok(r.result); r.onerror = () => ng(r.error); }));
+const store = async (mode, f) => (await db()).transaction('cards', mode).objectStore('cards')[f[0]](f[1]);
+const save = c => store('readwrite', ['put', { id: c.id, num: c.num, sr: c.sr, data: c.data, created: c.created }]).catch(e => console.warn(e));
+const drop = id => { cards.delete(id); return store('readwrite', ['delete', id]).catch(() => {}); };
+async function restore() {
+  try {
+    const r = await store('readonly', ['getAll']), all = await new Promise((ok, ng) => { r.onsuccess = () => ok(r.result); r.onerror = () => ng(r.error); });
+    for (const s of all) addCard(s.data instanceof Float32Array ? s.data : new Float32Array(s.data), s.sr, s);
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+  } catch (e) { console.warn('load failed', e); }
+}
+window.SND = { start, songs, percs, load, loadSong, forget, cards, addCard, save, drop, restore, trimAndNormalize, sustainOf, tuneOf, set onError(f) { onError = f; } };
+})();

@@ -109,5 +109,5 @@ function makeKit(id) {
 }
 const HIT = { K: [['K', 1]], k: [['K', 0.5]], S: [['S', 1]], s: [['S', 0.32]], B: [['K', 1], ['S', 1]], h: [['h', 0.45]], H: [['h', 0.9]], o: [['o', 0.45]], O: [['o', 0.8]], p: [['p', 0.45]], P: [['p', 0.9]] };
 const drumsOf = c => HIT[c] || [];
-root.SIMPLEKIT = { makeKit, fit, under, read, strong, drumsOf, TRI, deg, undeg };
+root.SIMPLEKIT = { note, WHITE, makeKit, fit, under, read, strong, drumsOf, TRI, deg, undeg };
 })(typeof self !== 'undefined' ? self : globalThis);
