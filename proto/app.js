@@ -113,6 +113,24 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) resu
 window.addEventListener('pageshow', resumeAudio);
 document.addEventListener('touchend', resumeAudio, { passive: true });
 
+// 止まってしまったら（着信・ほかのアプリ・iPhoneの都合）、次のタップで戻す
+function watchAudioState() {
+  ctx.addEventListener('statechange', () => {
+    if (ctx.state !== 'running' && state.playing) toast('音が止まりました。画面をタップすると戻ります', 2500);
+  });
+}
+// うまく動かないときに原因がわかるよう、エラーを画面に出す
+let lastErr = '';
+function reportError(e) {
+  const msg = (e && (e.message || e.reason && e.reason.message || e.reason)) || String(e);
+  if (msg === lastErr) return;
+  lastErr = msg;
+  try { toast('エラー：' + msg, 5000); } catch (_) {}
+  console.error(e);
+}
+window.addEventListener('error', e => reportError(e.error || e.message));
+window.addEventListener('unhandledrejection', e => reportError(e.reason));
+
 // 鳴らしてから聞こえるまでの遅れ（叩いた位置の補正に使う）
 const outLatency = () => (ctx.outputLatency || 0) + (ctx.baseLatency || 0);
 
@@ -218,6 +236,9 @@ function tapeFactorAt(t) {
 }
 
 function scheduler() {
+  try { schedulerBody(); } catch (e) { reportError(e); }
+}
+function schedulerBody() {
   const horizon = ctx.currentTime + LOOKAHEAD;
   while (nextTime < horizon) {
     const f = tapeFactorAt(nextTime);
@@ -275,6 +296,7 @@ function scheduler() {
 
 function startLoop() {
   if (state.playing) return;
+  resumeAudio();
   state.playing = true;
   step = 0; nextTime = ctx.currentTime + 0.06; timeline.length = 0;
   timer = setInterval(scheduler, 25);
@@ -477,41 +499,41 @@ function analyze(data, sr) {
 }
 
 // ===================== 最初から入っている音（キック・スネア・ハイハット） =====================
-async function renderDrum(kind) {
+// 計算で直接作る（iPhoneで別の音の部屋 OfflineAudioContext を使わないため）
+function renderDrum(kind) {
   const sr = ctx.sampleRate;
   const len = Math.floor(sr * (kind === 'kick' ? 0.45 : kind === 'snare' ? 0.3 : 0.12));
-  const oc = new OfflineAudioContext(1, len, sr);
-  const noise = () => {
-    const b = oc.createBuffer(1, len, sr), d = b.getChannelData(0);
-    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-    const n = oc.createBufferSource(); n.buffer = b; return n;
+  const out = new Float32Array(len);
+  const hp = (fc) => {           // かんたんな高い音だけ通すフィルター
+    const rc = 1 / (2 * Math.PI * fc), dt = 1 / sr, a = rc / (rc + dt);
+    let px = 0, py = 0;
+    return x => { const y = a * (py + x - px); px = x; py = y; return y; };
   };
   if (kind === 'kick') {
-    const o = oc.createOscillator(), g = oc.createGain();
-    o.frequency.setValueAtTime(160, 0); o.frequency.exponentialRampToValueAtTime(45, 0.12);
-    g.gain.setValueAtTime(1, 0); g.gain.exponentialRampToValueAtTime(0.001, 0.42);
-    o.connect(g).connect(oc.destination); o.start(0);
+    let ph = 0;
+    for (let i = 0; i < len; i++) {
+      const t = i / sr;
+      const f = 45 + (160 - 45) * Math.exp(-t / 0.04);
+      ph += 2 * Math.PI * f / sr;
+      out[i] = Math.sin(ph) * Math.exp(-t * 16);
+    }
   } else if (kind === 'snare') {
-    const n = noise(), hp = oc.createBiquadFilter(), g = oc.createGain();
-    hp.type = 'highpass'; hp.frequency.value = 1500;
-    g.gain.setValueAtTime(0.8, 0); g.gain.exponentialRampToValueAtTime(0.001, 0.22);
-    n.connect(hp).connect(g).connect(oc.destination); n.start(0);
-    const o = oc.createOscillator(), g2 = oc.createGain();
-    o.frequency.value = 190; o.type = 'triangle';
-    g2.gain.setValueAtTime(0.7, 0); g2.gain.exponentialRampToValueAtTime(0.001, 0.1);
-    o.connect(g2).connect(oc.destination); o.start(0);
+    const h = hp(1500);
+    for (let i = 0; i < len; i++) {
+      const t = i / sr;
+      const tri = 2 * Math.abs(2 * ((t * 190) % 1) - 1) - 1;
+      out[i] = h(Math.random() * 2 - 1) * 0.8 * Math.exp(-t * 31) + tri * 0.7 * Math.exp(-t * 69);
+    }
   } else {
-    const n = noise(), hp = oc.createBiquadFilter(), g = oc.createGain();
-    hp.type = 'highpass'; hp.frequency.value = 7000;
-    g.gain.setValueAtTime(0.9, 0); g.gain.exponentialRampToValueAtTime(0.001, 0.06);
-    n.connect(hp).connect(g).connect(oc.destination); n.start(0);
+    const h1 = hp(7000), h2 = hp(7000);
+    for (let i = 0; i < len; i++) {
+      const t = i / sr;
+      out[i] = h2(h1(Math.random() * 2 - 1)) * Math.exp(-t * 115);
+    }
   }
-  const buf = await oc.startRendering();
-  const d = buf.getChannelData(0);
-  let pk = 0; for (let i = 0; i < d.length; i++) pk = Math.max(pk, Math.abs(d[i]));
+  let pk = 0; for (let i = 0; i < len; i++) pk = Math.max(pk, Math.abs(out[i]));
   const level = { kick: 0.9, snare: 0.6, hat: 0.3 }[kind];
-  const out = new Float32Array(d.length);
-  for (let i = 0; i < d.length; i++) out[i] = d[i] / (pk || 1) * level;
+  for (let i = 0; i < len; i++) out[i] = out[i] / (pk || 1) * level;
   return out;
 }
 
@@ -521,7 +543,7 @@ const DRUMS = [
   { id: 'b-hat',   name: 'ハイハット', inst: 'hat',   steps: [...Array(16)].map((_, i) => i * 2) }, // 8分
 ];
 async function setupDrums() {
-  for (const dr of DRUMS) addCard(await renderDrum(dr.inst), ctx.sampleRate, null, dr);
+  for (const dr of DRUMS) addCard(renderDrum(dr.inst), ctx.sampleRate, null, dr);
   for (const dr of DRUMS) {
     const p = createPart(dr.id, { semi: 0, komori: 0, hibiki: dr.inst === 'snare' ? 0.15 : 0, events: dr.steps.map(pos => ({ pos })) });
     parts.push(p);
@@ -1091,6 +1113,7 @@ function bindUI() {
 
 $('startBtn').addEventListener('click', async () => {
   setupAudio();
+  watchAudioState();
   setSessionType('playback');
   const b = ctx.createBuffer(1, 1, ctx.sampleRate);
   const s = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination); s.start();
