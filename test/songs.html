@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#15161a">
+<title>Mugbeat 曲調の聞き比べ</title>
+<style>
+  :root { --bg: #15161a; --panel: #23252c; --panel2: #2f323b; --text: #f2f2f2; --sub: #a3a5ae; --c: #ffd84d; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font-family: -apple-system, "Hiragino Sans", sans-serif; touch-action: manipulation; }
+  body { padding: calc(env(safe-area-inset-top) + 16px) 16px 260px; -webkit-user-select: none; user-select: none; }
+  button { font: inherit; color: var(--text); border: 0; background: var(--panel); border-radius: 14px; padding: 0; touch-action: manipulation; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  .lead { color: var(--sub); font-size: 13px; line-height: 1.6; margin: 0 0 18px; }
+  .genre { margin-bottom: 20px; }
+  .genre h2 { font-size: 15px; margin: 0 0 8px; color: var(--c); }
+  .row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .song { min-height: 104px; padding: 10px 8px; display: flex; flex-direction: column; justify-content: center; gap: 5px; text-align: center; position: relative; overflow: hidden; border: 2px solid transparent; }
+  .song b { font-size: 14px; }
+  .song span { font-size: 11px; line-height: 1.4; color: var(--sub); }
+  .song.on { border-color: var(--c); background: color-mix(in srgb, var(--c) 18%, var(--panel)); }
+  .song .bar { position: absolute; left: 0; bottom: 0; height: 5px; width: 0; background: var(--c); }
+  .song .mark { position: absolute; top: 3px; right: 7px; font-size: 15px; font-weight: 700; font-style: normal; color: var(--c); }
+  .song.wait b::after { content: " …"; }
+
+  #now { position: fixed; left: 0; right: 0; bottom: 0; background: #1d1f25; border-top: 1px solid #3a3d47; padding: 12px 16px calc(env(safe-area-inset-bottom) + 12px); display: flex; flex-direction: column; gap: 10px; }
+  .title { display: flex; align-items: center; gap: 10px; }
+  .title div { flex: 1; min-width: 0; font-size: 15px; font-weight: 700; }
+  .title small { display: block; font-size: 11px; font-weight: 400; color: var(--sub); }
+  #stop { width: 52px; height: 44px; font-size: 18px; background: #f2f2f2; color: #15161a; }
+  #stop:disabled { opacity: .25; }
+  .stems, .rate { display: flex; gap: 6px; }
+  .stems button { flex: 1; height: 36px; font-size: 12px; background: var(--panel2); }
+  .stems button.off { opacity: .35; text-decoration: line-through; }
+  .rate button { flex: 1; height: 46px; font-size: 14px; background: var(--panel2); border: 2px solid transparent; }
+  .rate button.on { border-color: var(--c); color: var(--c); }
+  #copy { width: 100%; height: 44px; font-size: 14px; background: #3b6ee8; font-weight: 700; }
+
+  #start { position: fixed; inset: 0; background: var(--bg); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; text-align: center; padding: 24px; z-index: 5; }
+  #start button { font-size: 22px; font-weight: 700; padding: 20px 30px; background: var(--c); color: #15161a; border-radius: 20px; }
+  #start p { margin: 0; color: var(--sub); font-size: 14px; line-height: 1.7; }
+  #toast { position: fixed; left: 50%; top: calc(env(safe-area-inset-top) + 20px); transform: translateX(-50%); background: #3a3d47; padding: 10px 16px; border-radius: 12px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 9; max-width: 90vw; }
+  #toast.show { opacity: 1; }
+  textarea { width: 100%; height: 110px; font: 13px/1.5 -apple-system, sans-serif; border-radius: 12px; border: 0; padding: 10px; user-select: text; -webkit-user-select: text; }
+</style>
+</head>
+<body>
+<h1>曲調の聞き比べ</h1>
+<p class="lead">タップで再生。いいと思ったら下の「◎」を押してください。作るのに数秒かかります。下の「ドラム」「ベース」などを押すと、その音だけ消せます。イヤホンだと低い音までよく聞こえます。</p>
+<div id="list"></div>
+
+<div id="now">
+  <div class="title"><div id="name">曲を選んでね<small id="about">18曲あります</small></div><button id="stop" disabled aria-label="止める">■</button></div>
+  <div class="stems" id="stems"></div>
+  <div class="rate" id="rate"></div>
+  <button id="copy">結果をコピー</button>
+</div>
+
+<div id="start">
+  <p>曲調の聞き比べ</p>
+  <button id="go">タップしてはじめる</button>
+  <p>音が出ないときは、<br>マナーモードを切ってね</p>
+</div>
+<div id="toast"></div>
+
+<script src="songs/data.js?v=1"></script>
+<script>
+(() => {
+'use strict';
+const V = '?v=1', $ = id => document.getElementById(id);
+const COLORS = ['#ffd84d', '#ff8a5c', '#5fd38d', '#ff7eb6', '#6fa8ff', '#9fd8e8'];
+const STEM = { drums: 'ドラム', perc: '小物', bass: 'ベース', chord: '和音', vox: '声', lead: 'メロディ' };
+const RATES = [['◎', '◎ かっこいい'], ['○', '○ まあまあ'], ['✕', '✕ いまいち']];
+let ctx, out, worker = null, busy = null, want = null, cur = null, tId = 0;
+const cache = new Map(), off = new Set();
+let rate = {}; try { rate = JSON.parse(localStorage.getItem('mug-songs') || '{}'); } catch (e) {}
+const toast = t => { $('toast').textContent = t; $('toast').classList.add('show'); clearTimeout(tId); tId = setTimeout(() => $('toast').classList.remove('show'), 2200); };
+const songOf = id => SONGS.find(s => s.id === id), el = id => document.querySelector(`.song[data-id="${id}"]`);
+
+// ---- 一覧 ----
+const genres = [...new Set(SONGS.map(s => s.genre))];
+genres.forEach((g, i) => {
+  const box = document.createElement('div'); box.className = 'genre'; box.style.setProperty('--c', COLORS[i]);
+  box.innerHTML = `<h2>${g}</h2><div class="row"></div>`;
+  SONGS.filter(s => s.genre === g).forEach(s => {
+    const b = document.createElement('button'); b.className = 'song'; b.dataset.id = s.id;
+    b.innerHTML = `<b>${s.name}</b><span>${s.about}</span><i class="mark"></i><i class="bar"></i>`;
+    b.addEventListener('click', () => choose(s.id)); box.querySelector('.row').appendChild(b);
+  });
+  $('list').appendChild(box);
+});
+const marks = () => SONGS.forEach(s => { el(s.id).querySelector('.mark').textContent = rate[s.id] || ''; });
+RATES.forEach(([k, t]) => { const b = document.createElement('button'); b.textContent = t; b.dataset.k = k; b.addEventListener('click', () => {
+  if (!cur) { toast('先に曲を選んでね'); return; }
+  rate[cur.id] = rate[cur.id] === k ? undefined : k; try { localStorage.setItem('mug-songs', JSON.stringify(rate)); } catch (e) {}
+  marks(); panel();
+}); $('rate').appendChild(b); });
+
+// ---- 作る（裏の作業役に頼む）----
+function make(id) {
+  if (busy === id) return;
+  if (busy && worker) { worker.terminate(); worker = null; const o = el(busy); o.classList.remove('wait'); o.querySelector('.bar').style.width = 0; }
+  if (!worker) { worker = new Worker('songs/worker.js' + V); worker.onmessage = done; worker.onerror = e => { busy = null; worker = null; toast('作れませんでした：' + (e.message || '')); }; }
+  busy = id; worker.postMessage({ id });
+}
+function done(e) {
+  const d = e.data, b = el(d.id);
+  if (d.step) { if (want === d.id) b.querySelector('.bar').style.width = Math.min(97, d.step * 100) + '%'; return; }
+  busy = null; b.classList.remove('wait'); b.querySelector('.bar').style.width = 0;
+  const bufs = {};
+  for (const [k, [l, r]] of Object.entries(d.stems)) { const x = ctx.createBuffer(2, d.n, 44100); x.copyToChannel(l, 0); x.copyToChannel(r, 1); bufs[k] = x; }
+  cache.set(d.id, bufs); for (const k of [...cache.keys()]) if (cache.size > 3 && k !== want && (!cur || k !== cur.id)) cache.delete(k);
+  if (want === d.id) play(d.id);
+}
+function choose(id) {
+  resume();
+  if (cur && cur.id === id) { stop(); return; }
+  want = id;
+  if (cache.has(id)) play(id);
+  else { document.querySelectorAll('.wait').forEach(x => x.classList.remove('wait')); el(id).classList.add('wait'); make(id); }
+}
+
+// ---- 鳴らす ----
+function play(id) {
+  halt(); want = null;
+  const t = ctx.currentTime + 0.06, bufs = cache.get(id), g = ctx.createGain(), nodes = {}; g.connect(out);
+  for (const k in bufs) {
+    const s = ctx.createBufferSource(), v = ctx.createGain(); s.buffer = bufs[k]; s.loop = true; v.gain.value = off.has(k) ? 0 : 1;
+    s.connect(v).connect(g); s.start(t); nodes[k] = { s, v };
+  }
+  cur = { id, g, nodes, t, dur: Object.values(bufs)[0].duration }; panel();
+}
+function halt() {
+  if (!cur) return;
+  const c = cur, t = ctx.currentTime; cur = null; c.g.gain.setTargetAtTime(0, t, 0.02);
+  for (const n of Object.values(c.nodes)) n.s.stop(t + 0.15);
+  setTimeout(() => c.g.disconnect(), 300);
+}
+function stop() { want = null; halt(); panel(); }
+function panel() {
+  const s = cur && songOf(cur.id);
+  document.querySelectorAll('.song').forEach(x => { const on = !!cur && x.dataset.id === cur.id; x.classList.toggle('on', on); if (!on && !x.classList.contains('wait')) x.querySelector('.bar').style.width = 0; });
+  $('stop').disabled = !cur;
+  $('name').firstChild.textContent = s ? `${s.genre}：${s.name}` : '曲を選んでね';
+  $('about').textContent = s ? `はやさ ${s.bpm}・${s.about}` : `${SONGS.length}曲あります`;
+  $('now').style.setProperty('--c', s ? COLORS[genres.indexOf(s.genre)] : '#ffd84d');
+  $('stems').innerHTML = '';
+  if (cur) for (const k of Object.keys(STEM)) if (cur.nodes[k]) {
+    const b = document.createElement('button'); b.textContent = STEM[k]; b.classList.toggle('off', off.has(k));
+    b.addEventListener('click', () => { off.has(k) ? off.delete(k) : off.add(k); if (cur && cur.nodes[k]) cur.nodes[k].v.gain.setTargetAtTime(off.has(k) ? 0 : 1, ctx.currentTime, 0.01); b.classList.toggle('off', off.has(k)); });
+    $('stems').appendChild(b);
+  }
+  document.querySelectorAll('#rate button').forEach(b => b.classList.toggle('on', !!cur && rate[cur.id] === b.dataset.k));
+}
+(function tick() { if (cur) { const x = Math.max(0, ctx.currentTime - cur.t) % cur.dur / cur.dur; el(cur.id).querySelector('.bar').style.width = x * 100 + '%'; } requestAnimationFrame(tick); })();
+
+// ---- 結果 ----
+$('copy').addEventListener('click', async () => {
+  const text = '曲調の結果\n' + genres.map(g => g + '：' + SONGS.filter(s => s.genre === g).map(s => s.name + (rate[s.id] || '―')).join('、')).join('\n');
+  try { await navigator.clipboard.writeText(text); toast('コピーしました。チャットに貼ってね'); }
+  catch (e) { let a = document.querySelector('textarea'); if (!a) { a = document.createElement('textarea'); $('copy').before(a); } a.value = text; a.select(); toast('長押しでコピーしてね'); }
+});
+$('stop').addEventListener('click', stop);
+
+// ---- 音の準備 ----
+const resume = async () => { if (ctx && ctx.state !== 'running') { try { await ctx.resume(); } catch (e) {} } };
+document.addEventListener('visibilitychange', () => { if (!document.hidden) resume(); });
+document.addEventListener('touchend', resume, { passive: true });
+$('go').addEventListener('click', async () => {
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+  ctx = new (window.AudioContext || window.webkitAudioContext)();
+  out = ctx.createGain(); out.gain.value = 0.8;
+  const lim = ctx.createDynamicsCompressor(), top = ctx.createWaveShaper(), curve = new Float32Array(2049);      // 音量の上限
+  lim.threshold.value = -2; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.1;
+  for (let i = 0; i < 2049; i++) { const x = i / 1024 - 1, a = Math.abs(x); curve[i] = Math.sign(x) * (a < 0.8 ? a : 0.8 + 0.15 * Math.tanh((a - 0.8) / 0.15)); }
+  top.curve = curve; out.connect(lim).connect(top).connect(ctx.destination);
+  await resume(); $('start').remove();
+});
+marks(); panel();
+window.__songs = { get cur() { return cur; }, get ctx() { return ctx; }, top: () => out, cache };
+})();
+</script>
+</body>
+</html>

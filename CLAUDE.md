@@ -31,6 +31,7 @@ iPhoneのブラウザで動くWebアプリ。子供といっしょに遊べる�
 
 - 改修が終わったら、毎回かならず確認用のURLを伝える
   - 音だけ版：https://froger1985.github.io/mugbeat/proto/
+  - 曲調の聞き比べ：https://froger1985.github.io/mugbeat/test/songs.html
   - マイクのテスト：https://froger1985.github.io/mugbeat/test/mic.html
   - 入口：https://froger1985.github.io/mugbeat/
 
