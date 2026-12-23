@@ -226,6 +226,7 @@ function scheduler() {
     if (tricks.breakRelease && step % 4 === 0) {
       for (const p of parts) p.mute.gain.setValueAtTime(1, t0);
       tricks.breakRelease = false;
+      visual(t0, () => setBreakLook(false));
     }
 
     // 記録された音
@@ -259,7 +260,7 @@ function scheduler() {
     }
 
     // メトロノーム
-    if (state.metro && step % 4 === 0 && !tricks.tape) click(t0, step % 16 === 0);
+    if (state.metro && step % 4 === 0 && !tricks.tape && !tricks.break && !tricks.breakRelease) click(t0, step % 16 === 0);
 
     nextTime += dur;
     step = (step + 1) % STEPS;
@@ -650,10 +651,19 @@ function hitPad(p) {
 }
 
 // ===================== 技 =====================
+// ブレイク中は、消えているパッドを暗くして見てわかるようにする
+function setBreakLook(on) {
+  for (const p of parts) {
+    const el = document.querySelector(`.pad[data-id="${p.id}"]`);
+    if (el) el.classList.toggle('broken', on && p.inst !== 'kick');
+  }
+}
+
 function trickDown(name) {
   if (!ctx) return;
   if (name === 'break') {
     tricks.break = true; tricks.breakRelease = false;
+    setBreakLook(true);
     for (const p of parts) if (p.inst !== 'kick') { p.mute.gain.cancelScheduledValues(ctx.currentTime); p.mute.gain.setTargetAtTime(0, ctx.currentTime, 0.01); }
   } else if (name === 'renda') {
     tricks.rendaPart = lastPlayed || partById.get(state.selected) || null;
@@ -676,7 +686,7 @@ function trickUp(name) {
     if (!tricks.break) return;
     tricks.break = false;
     if (state.playing) tricks.breakRelease = true;
-    else for (const p of parts) p.mute.gain.setTargetAtTime(1, ctx.currentTime, 0.01);
+    else { for (const p of parts) p.mute.gain.setTargetAtTime(1, ctx.currentTime, 0.01); setBreakLook(false); }
   } else if (name === 'renda') {
     tricks.renda = false;
   } else if (name === 'tape') {

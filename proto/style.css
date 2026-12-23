@@ -194,3 +194,5 @@ button:disabled { opacity: .35; }
 .ed-btns { display: flex; gap: 8px; }
 .ed-btns .chip { flex: 1; height: 46px; }
 .chip.danger { color: #ff8a8d; }
+
+.pad.broken { opacity: .25; }
