@@ -39,3 +39,4 @@ iPhoneのブラウザで動くWebアプリ。子供といっしょに遊べる�
 - HTML / CSS / JavaScript（Web Audio API）
 - 公開先：GitHub Pages（https が必要。マイクはhttpsのページでしか使えない）
 - 個人の情報・秘密（APIキーなど）はコード・コミットに書かない
+- `proto/` の js・css を変えたら、`proto/index.html` の `?v=` の番号も変える（iPhoneに古い版が残って、直した所が出ないのを防ぐ）
