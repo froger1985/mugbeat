@@ -215,14 +215,17 @@ const later = []; const visual = (t, f) => later.push([t, f]);
 
 // ===================== エフェクト =====================
 // 全体 → もりあげ（低い音を消す）→ もぐる（こもる）→ ゆらす → パタパタ → そのまま ／ つかむ（スクラッチ・ちぢめる・テープ）／ やまびこ
+// 動かし方は4種類：押すだけ・左右・上下（下へ引く）・回す。効果らしい動きを割り当てる
 const TRICKS = [
-  { id: 'dive', name: 'もぐる', hint: '離すと開く', x: '深さ', y: 'ひびき' }, { id: 'rise', name: 'もりあげ', hint: '離すとドン！', x: '連打の細かさ', y: '強さ' },
-  { id: 'scratch', name: 'スクラッチ', hint: '← こする →', x: 'こする', y: '後ろの曲' }, { id: 'stutter', name: 'ちぢめる', hint: 'くり返す', x: '細かさ', y: '高さ' },
-  { id: 'chop', name: 'パタパタ', hint: '細かく切る', x: '細かさ', y: '切れ味' }, { id: 'wobble', name: 'ゆらす', hint: 'ワウワウ', x: 'はやさ', y: '深さ' },
-  { id: 'echo', name: 'やまびこ', hint: '離しても残る', x: '間隔', y: 'くり返す量' }, { id: 'tape', name: 'テープ', hint: '止まって戻る', x: '止まる長さ', y: '半分の速さ', up: true },
+  { id: 'dive', name: 'もぐる', way: 'ud', hint: '下へ引く', say: '下へ引くほど深くもぐる。<br>離すと次の頭で浮かぶ' }, { id: 'tape', name: 'テープ', way: 'ud', hint: '下へ引く', say: '下へ引くほど遅くなる。<br>いちばん下で止まる' },
+  { id: 'stutter', name: 'ちぢめる', way: 'step', hint: '左右で5段', say: '左右に動かすと、くり返す長さが変わる' }, { id: 'scratch', name: 'スクラッチ', way: 'rub', hint: 'こする', say: '左右にこする。<br>押すだけでも<br>キュッキュッと鳴る' },
+  { id: 'rise', name: 'もりあげ', way: 'push', hint: '押すだけ', say: '押している間、だんだん高まる。離すと次の頭でドン！' }, { id: 'chop', name: 'パタパタ', way: 'push', hint: '押すだけ', say: '押している間、細かく切れる' },
+  { id: 'wobble', name: 'ゆらす', way: 'turn', hint: '回す', say: '指でぐるぐる回す。<br>右で音が開き、<br>左で閉じる', from: 0.45 }, { id: 'echo', name: 'やまびこ', way: 'turn', hint: '回す', say: '指で回すと、<br>間隔が変わって<br>音が曲がる', from: 2 / 3 },
 ];
-const fx = { held: new Map(), rise: null, dive: null, wobble: false, chop: null, grab: null, mode: null };
-const pick = (list, at, n) => list[clamp(at + Math.round(n), 0, list.length - 1)];
+const DIV = [0.5, 1, 2, 4, 8];                                                  // ちぢめる：1拍をいくつに分けるか
+const wahAt = v => 180 * Math.pow(2, v * 5.6), gapAt = v => 0.1875 * Math.pow(2, v * 3);      // ゆらす：音の開き　やまびこ：間隔（拍）
+let tell = () => {};                                                            // 押している間の絵に、進み具合を伝える
+const fx = { held: new Map(), rise: null, dive: null, chop: false, grab: null, mode: null };
 const dryLevel = () => fx.held.has('echo') ? 0.75 : 1;
 function glide(p, v, tc, t = ctx.currentTime) { const now = p.value; p.cancelScheduledValues(t); p.setValueAtTime(now, t); p.setTargetAtTime(v, t, tc); }
 function setupFx() {
@@ -231,7 +234,7 @@ function setupFx() {
   fx.hush = gainNode(1); mix.connect(fx.hush).connect(fx.hp).connect(fx.sea).connect(fx.lp).connect(fx.cut).connect(fx.dry).connect(fx.gate).connect(loopDuck); fx.over.connect(fx.gate); fx.sea.connect(fx.verb).connect(reverbIn);
   fx.cut.connect(fx.send).connect(fx.delay).connect(soft).connect(fx.gate); soft.connect(fx.back).connect(fx.delay);
   const len = ctx.sampleRate * 2; fx.noise = ctx.createBuffer(1, len, ctx.sampleRate); const d = fx.noise.getChannelData(0); for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-  if (ctx.audioWorklet) ctx.audioWorklet.addModule('../proto/fx-worklet.js?v=20261223e').then(() => {
+  if (ctx.audioWorklet) ctx.audioWorklet.addModule('fx-worklet.js?v=1').then(() => {
     fx.grab = new AudioWorkletNode(ctx, 'mug-grab', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] }); fx.cut.connect(fx.grab).connect(fx.gate);
     fx.grab.port.onmessage = () => { if (fx.mode !== 'tape' || fx.held.has('tape')) return; fx.mode = null; glide(fx.dry.gain, dryLevel(), 0.003); fx.grab.port.postMessage({ m: 'off', mode: 'tape' }); };
   }).catch(e => console.warn('grab', e));
@@ -253,45 +256,42 @@ function fxStep(t, sd) {
   const left = String(4 - (step >> 2)), r = fx.rise;
   if (fx.dive && fx.dive.release) visual(t, () => count('dive', left));
   if (r) {
-    const k = Math.min(32, r.n), pw = Math.pow(2, r.y * 1.5), f = x => clamp(40 * Math.pow(35, Math.min(32, x) / 32) * pw, 20, 4000);
-    fx.hp.frequency.setValueAtTime(f(k), t); fx.hp.frequency.exponentialRampToValueAtTime(f(k + 1) + 0.01, t + sd); r.band.frequency.setTargetAtTime(500 * Math.pow(16, k / 32), t, sd); r.gain.gain.setTargetAtTime((0.03 + 0.13 * k / 32) * (1 + r.y * 0.8), t, sd);
-    const every = r.release && step >= 14 ? (step === 14 ? 1 : 0.5) : pick([8, 4, 2, 1, 0.5], k < 12 ? 1 : k < 24 ? 2 : 3, r.x * 2), vol = (0.16 + 0.18 * k / 32) * (1 + r.y * 0.4), rate = 1 + 0.5 * k / 32; if (step % Math.max(1, every) === 0) shot('S', t, rate, vol); if (every < 1) shot('S', t + sd / 2, rate, vol * 0.8); r.n++;
+    const k = Math.min(32, r.n), f = x => clamp(40 * Math.pow(35, Math.min(32, x) / 32), 20, 4000);
+    fx.hp.frequency.setValueAtTime(f(k), t); fx.hp.frequency.exponentialRampToValueAtTime(f(k + 1) + 0.01, t + sd); r.band.frequency.setTargetAtTime(500 * Math.pow(16, k / 32), t, sd); r.gain.gain.setTargetAtTime(0.03 + 0.13 * k / 32, t, sd);
+    const every = r.release && step >= 14 ? (step === 14 ? 1 : 0.5) : k < 12 ? 4 : k < 24 ? 2 : 1, vol = 0.16 + 0.18 * k / 32, rate = 1 + 0.5 * k / 32; if (step % Math.max(1, every) === 0) shot('S', t, rate, vol); if (every < 1) shot('S', t + sd / 2, rate, vol * 0.8); r.n++; visual(t, () => tell('rise', k / 32));
     if (r.release) { visual(t, () => count('rise', left)); if (step === 15) { fx.hush.gain.setValueAtTime(1, t); fx.hush.gain.linearRampToValueAtTime(0, t + 0.006); } }   // ドン！の直前：曲だけを1マス消し、連打は残す
   }
-  if (fx.wobble) { const at = x => { const h = ((x / fx.per) % 1 + 1) % 1, v = h < 0.5 ? h * 2 : 2 - h * 2; return fx.lo * Math.pow(fx.hi / fx.lo, v); }, q = fx.lp.frequency; q.setValueAtTime(at(step), t); for (let k = 1; k <= 8; k++) q.exponentialRampToValueAtTime(at(step + k / 8), t + sd * k / 8); }
-  if (fx.chop) { const n = fx.chop.n, g = fx.cut.gain, w = sd / n, duty = fx.chop.duty; for (let k = 0; k < Math.max(1, n); k++) { if (n < 1 && step % 2) { break; } const a = t + k * w; g.setValueAtTime(1, a); g.setValueAtTime(1, a + w * duty); g.linearRampToValueAtTime(0, a + w * duty + 0.004); } }
+  if (fx.chop) { const g = fx.cut.gain; g.setValueAtTime(1, t); g.setValueAtTime(1, t + sd * 0.5); g.linearRampToValueAtTime(0, t + sd * 0.5 + 0.004); visual(t, () => tell('chop', step)); }
 }
-function setWobble(x, y) { fx.per = pick([8, 4, 2, 4 / 3, 1], 2, x * 2); fx.lo = 220 * Math.pow(2, y > 0 ? -y : -y * 2.5); fx.hi = 4500 * Math.pow(2, y * 0.7); fx.lp.Q.setTargetAtTime(8 + y * 6, ctx.currentTime, 0.02); }
 function fxDown(id) {
   if (rec) return; if (!playing) play(); const t = ctx.currentTime, beat = 60 / S.bpm;
-  if (id === 'dive') { if (fx.dive) fx.dive.release = false; fx.dive = { release: false }; count('dive', ''); glide(fx.sea.frequency, 480, beat * 0.3); fx.sea.Q.setTargetAtTime(3, t, 0.05); fx.verb.gain.setTargetAtTime(0.35, t, 0.2); }
+  if (id === 'dive') { if (fx.dive) fx.dive.release = false; fx.dive = { release: false }; count('dive', ''); glide(fx.sea.frequency, 2200, 0.08); fx.sea.Q.setTargetAtTime(2.5, t, 0.05); fx.verb.gain.setTargetAtTime(0.15, t, 0.1); }
   if (id === 'rise') {
     if (fx.rise) { fx.rise.release = false; openGate(t); count('rise', ''); return; }
-    const src = ctx.createBufferSource(), band = filterNode('bandpass', 500, 0.8), gain = gainNode(0); src.buffer = fx.noise; src.loop = true; src.connect(band).connect(gain).connect(fx.over); src.start(); gain.gain.setTargetAtTime(0.03, t, 0.05); src.onended = () => gain.disconnect(); fx.rise = { src, band, gain, n: 0, release: false, x: 0, y: 0 };
+    const src = ctx.createBufferSource(), band = filterNode('bandpass', 500, 0.8), gain = gainNode(0); src.buffer = fx.noise; src.loop = true; src.connect(band).connect(gain).connect(fx.over); src.start(); gain.gain.setTargetAtTime(0.03, t, 0.05); src.onended = () => gain.disconnect(); fx.rise = { src, band, gain, n: 0, release: false };
   }
-  if (id === 'wobble') { fx.wobble = true; setWobble(0, 0); glide(fx.lp.frequency, 500, 0.02); }
-  if (id === 'chop') fx.chop = { n: 1, duty: 0.5 };
-  if (id === 'echo') { fx.delay.delayTime.setTargetAtTime(beat * 0.75, t, 0.01); fx.back.gain.setTargetAtTime(0.62, t, 0.02); glide(fx.send.gain, 0.7, 0.01); if (!fx.mode) glide(fx.dry.gain, 0.75, 0.02); }
-  if (['scratch', 'stutter', 'tape'].includes(id)) { if (!fx.grab) { toast('このエフェクトは、このiPhoneでは使えませんでした'); return; } const h = heard(t); fx.grab.port.postMessage({ m: id, beat, phase: h ? h.pos % 4 / 4 : 0 }); fx.mode = id; fx.div = 1; glide(fx.dry.gain, id === 'scratch' ? 0.35 : 0, 0.003); }
+  if (id === 'wobble') { glide(fx.lp.frequency, wahAt(0.45), 0.02); fx.lp.Q.setTargetAtTime(9, t, 0.02); }
+  if (id === 'chop') fx.chop = true;
+  if (id === 'echo') { fx.gap = 0.75; fx.delay.delayTime.setTargetAtTime(beat * 0.75, t, 0.01); fx.back.gain.setTargetAtTime(0.62, t, 0.02); glide(fx.send.gain, 0.7, 0.01); if (!fx.mode) glide(fx.dry.gain, 0.75, 0.02); }
+  if (['scratch', 'stutter', 'tape'].includes(id)) { if (!fx.grab) { toast('このエフェクトは、このiPhoneでは使えませんでした'); return; } const h = heard(t); fx.grab.port.postMessage({ m: id, beat, phase: h ? h.pos % 4 / 4 : 0 }); fx.mode = id; glide(fx.dry.gain, id === 'scratch' ? 0.35 : 0, 0.003); }
 }
-function fxMove(id, x, y, dx) {
-  const t = ctx.currentTime, beat = 60 / S.bpm, send = o => { if (fx.grab) fx.grab.port.postMessage({ m: 'set', mode: id, ...o }); };
-  if (id === 'dive' && fx.dive) { fx.sea.frequency.setTargetAtTime(480 * Math.pow(2, x * 2.2), t, 0.05); fx.verb.gain.setTargetAtTime(clamp(0.35 + y * 0.6, 0, 1), t, 0.05); }
-  if (id === 'rise' && fx.rise) Object.assign(fx.rise, { x, y });
-  if (id === 'wobble') setWobble(x, y);
-  if (id === 'chop' && fx.chop) fx.chop = { n: pick([0.5, 1, 2, 3, 4], 1, x > 0 ? x * 3 : x), duty: clamp(0.5 - y * 0.35, 0.12, 0.85) };
-  if (id === 'echo') { fx.delay.delayTime.setTargetAtTime(beat * pick([0.25, 0.5, 0.75, 1, 1.5], 2, x * 2), t, 0.03); fx.back.gain.setTargetAtTime(clamp(0.62 + y * (y > 0 ? 0.28 : 0.5), 0.1, 0.9), t, 0.03); }
-  if (id === 'scratch') { if (Math.abs(dx) > 8) fx.dragged = true; if (fx.dragged) send({ sec: dx * 0.005 }); if (fx.mode === id) fx.dry.gain.setTargetAtTime(clamp(0.35 + y * 0.45, 0, 0.8), t, 0.02); }
-  if (id === 'stutter') { const div = pick([0.5, 1, 2, 4, 8], 1, x > 0 ? x * 3 : x); if (div !== fx.div) { fx.div = div; send({ div }); } send({ rate: Math.pow(2, Math.round(y * 12) / 12) }); }
-  if (id === 'tape') send({ stop: beat * Math.pow(2, x * 2), floor: y > 0.15 ? 0.5 : 0 });
+// v：下へ引いた量・回した位置は0〜1、ちぢめるは0〜4、スクラッチは左右の動き（画面の点）
+function fxMove(id, v) {
+  const t = ctx.currentTime, send = o => { if (fx.grab) fx.grab.port.postMessage({ m: 'set', mode: id, ...o }); };
+  if (id === 'dive' && fx.dive) { fx.sea.frequency.setTargetAtTime(2200 * Math.pow(2, -v * 3.6), t, 0.04); fx.verb.gain.setTargetAtTime(0.15 + v * 0.6, t, 0.05); }
+  if (id === 'tape') send({ speed: v > 0.97 ? 0 : 1 - v });
+  if (id === 'stutter') send({ div: DIV[v] });
+  if (id === 'scratch') { if (Math.abs(v) > 8) fx.dragged = true; if (fx.dragged) send({ sec: v * 0.005 }); }
+  if (id === 'wobble') fx.lp.frequency.setTargetAtTime(wahAt(v), t, 0.02);
+  if (id === 'echo') { fx.gap = gapAt(v); fx.delay.delayTime.setTargetAtTime(60 / S.bpm * fx.gap, t, 0.07); }
 }
 function fxUp(id) {
   const t = ctx.currentTime;
   if (id === 'dive' && fx.dive) { if (playing) fx.dive.release = true; else endDive(t, false); }
   if (id === 'rise' && fx.rise) { if (playing) fx.rise.release = true; else endRise(t, false); }
-  if (id === 'wobble') { fx.wobble = false; glide(fx.lp.frequency, 20000, 0.02); fx.lp.Q.setTargetAtTime(0.7, t, 0.02); }
-  if (id === 'chop') { fx.chop = null; fx.cut.gain.cancelScheduledValues(t); fx.cut.gain.setTargetAtTime(1, t, 0.004); }
-  if (id === 'echo') { glide(fx.send.gain, 0, 0.02); fx.back.gain.setTargetAtTime(Math.min(0.7, fx.back.gain.value), t, 0.3); if (!fx.mode) glide(fx.dry.gain, 1, 0.02); }
+  if (id === 'wobble') { glide(fx.lp.frequency, 20000, 0.02); fx.lp.Q.setTargetAtTime(0.7, t, 0.02); }
+  if (id === 'chop') { fx.chop = false; fx.cut.gain.cancelScheduledValues(t); fx.cut.gain.setTargetAtTime(1, t, 0.004); }
+  if (id === 'echo') { const g = [0.25, 1 / 3, 0.5, 0.75, 1, 1.5].sort((a, b) => Math.abs(Math.log(a / fx.gap)) - Math.abs(Math.log(b / fx.gap)))[0]; fx.delay.delayTime.setTargetAtTime(60 / S.bpm * g, t, 0.06); glide(fx.send.gain, 0, 0.02); fx.back.gain.setTargetAtTime(Math.min(0.7, fx.back.gain.value), t, 0.3); if (!fx.mode) glide(fx.dry.gain, 1, 0.02); }
   if (id === 'scratch' || id === 'stutter') { fx.dragged = false; if (fx.mode === id) { fx.mode = null; fx.grab.port.postMessage({ m: 'off', mode: id }); glide(fx.dry.gain, dryLevel(), 0.003); } }
   if (id === 'tape' && fx.mode === id) fx.grab.port.postMessage({ m: 'back' });
 }
@@ -412,18 +412,44 @@ function drawPads() {
   for (let i = 0; i < 3; i++) { const x = ex[i]; if (x) pad('has', nameOf(x), colorOf(x), () => { tapHit(row(x.id), 'X'); return null; }); else pad('none', i === ex.length ? '＋足すと<br>ここに入る' : ''); }
   pad('none', ''); const h = (n, id, c) => pad('has', n, INFO[id][1], () => { tapHit(row(id), c); return null; }); h('キック', 'kick', 'X'); h('スネア', 'snare', 'X'); h('ハイハット<small>短い</small>', 'hat', 'H'); h('ハイハット<small>長い</small>', 'hat', 'O');
 }
+const WAY = {
+  push: '<circle cx="12" cy="12" r="5.5" fill="currentColor"/><circle cx="12" cy="12" r="9.5" opacity=".5"/>', lr: '<path d="M3 12h18M7 7.5L2.8 12 7 16.5M17 7.5l4.2 4.5-4.2 4.5"/>',
+  ud: '<path d="M12 3v18M7.5 7L12 2.8 16.5 7M7.5 17l4.5 4.2 4.5-4.2"/>', turn: '<path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M18.4 1.8l.2 5-5-.2"/>',
+};
+// 押している間の絵。パッドの上にかぶせ、いちばん最後に押したものを見せる
+function fxView(view, t, q) {
+  const b = view.parentNode.getBoundingClientRect(), pc = v => Math.round(v * 100) + '%'; let html = `<h5>${t.name}</h5><p>${t.say}</p>`, set = () => {};
+  view.className = 'hv on ' + t.way; view.style.setProperty('--x', q.x0 - b.left + 'px');
+  if (t.way === 'push') { html += `<div class="bars">${Array.from({ length: 16 }, (_, i) => `<i style="height:${t.id === 'rise' ? 20 + i * 5 : 60}%"></i>`).join('')}</div>`; set = v => view.querySelectorAll('.bars i').forEach((x, i) => x.classList.toggle('on', t.id === 'rise' ? i < v * 16 : i === v)); }
+  if (t.way === 'step') { html += '<div class="steps"><i>長い</i><i></i><i>ふつう</i><i></i><i>細かい</i></div>'; set = v => view.querySelectorAll('.steps i').forEach((x, i) => x.classList.toggle('on', i === v)); }
+  if (t.way === 'ud') { html += `<div class="rail" style="top:${q.y0 - b.top}px;height:${q.range}px"></div><div class="knob"></div><b class="num"></b>`; set = v => { view.querySelector('.knob').style.top = q.y0 - b.top + v * q.range + 'px'; view.querySelector('.num').textContent = t.id === 'dive' ? '深さ ' + pc(v) : v > 0.97 ? '止まった' : '速さ ' + pc(1 - v); }; }
+  if (t.way === 'turn') { html += '<svg class="dial" viewBox="-80 -80 160 160"><circle r="76" fill="#1d2747" stroke="#46598f" stroke-width="2"/><g transform="rotate(135)" fill="none" stroke-width="8" stroke-linecap="round"><circle r="66" stroke="#2c3866" pathLength="360" stroke-dasharray="270 360"/><circle class="arc" r="66" stroke="#ffd84d" pathLength="360"/></g><circle r="28" fill="#2f3b69"/><path class="hand" d="M10 0H50" stroke="#ffd84d" stroke-width="6" stroke-linecap="round"/></svg><b class="num"></b>'; set = v => { view.querySelector('.arc').setAttribute('stroke-dasharray', Math.max(0.1, v * 270) + ' 360'); view.querySelector('.hand').setAttribute('transform', `rotate(${135 + v * 270})`); view.querySelector('.num').textContent = t.id === 'wobble' ? '開き ' + pc(v) : '間隔 ' + gapAt(v).toFixed(1) + '拍'; }; }
+  if (t.way === 'rub') { html += '<svg class="dial" viewBox="-80 -80 160 160"><g class="disc"><circle r="76" fill="#0d0f18" stroke="#46598f" stroke-width="2"/><circle r="62" fill="none" stroke="#2c3866" stroke-width="2"/><circle r="50" fill="none" stroke="#2c3866" stroke-width="2"/><circle r="38" fill="none" stroke="#2c3866" stroke-width="2"/><circle r="24" fill="#ffd84d"/><circle r="4" fill="#0d0f18"/><path d="M0 -70V-30" stroke="#ffd84d" stroke-width="5" stroke-linecap="round"/></g></svg>'; set = v => view.querySelector('.disc').setAttribute('transform', `rotate(${v * 1.6})`); }
+  view.innerHTML = html; tell = (id, v) => { if (id === t.id) set(v); }; set(q.v);
+}
 function fxPads(box) {
-  const guide = document.createElement('div'); guide.className = 'guide'; guide.innerHTML = '<div class="gx"></div><div class="gy"></div><div class="lx"></div><div class="ly"></div><div class="gd"></div>';
-  const show = (t, x0, y0, x, y) => { const b = box.getBoundingClientRect(), q = s => guide.querySelector(s); guide.classList.add('on'); q('.gx').style.top = y0 - b.top + 'px'; q('.gy').style.left = x0 - b.left + 'px'; q('.lx').textContent = '← ' + t.x + ' →'; q('.ly').textContent = '↑ ' + t.y + (t.up ? '' : ' ↓'); guide.classList.toggle('low', y0 - b.top > b.height / 2); guide.classList.toggle('right', x0 - b.left > b.width / 2); q('.gd').style.left = clamp(x - b.left, 0, b.width) + 'px'; q('.gd').style.top = clamp(y - b.top, 0, b.height) + 'px'; };
+  const view = document.createElement('div'), open = []; view.className = 'hv';                 // open：いま押しているもの（押した順）
   for (const t of TRICKS) {
-    const el = document.createElement('div'); el.className = 'pad fx'; el.dataset.t = t.id; el.innerHTML = `<b>${t.name}</b><small>${t.hint}</small><div class="fc"></div>`; let id = null, x0 = 0, y0 = 0;
-    const up = () => { if (id == null) return; id = null; el.classList.remove('held'); fx.held.delete(t.id); fxUp(t.id); if (!fx.held.size) guide.classList.remove('on'); };
-    el.addEventListener('pointerdown', e => { e.preventDefault(); if (id != null || rec) return; id = e.pointerId; x0 = e.clientX; y0 = e.clientY; try { el.setPointerCapture(id); } catch (_) {} el.classList.add('held'); fx.held.set(t.id, up); resume(); fxDown(t.id); show(t, x0, y0, x0, y0); });
-    el.addEventListener('pointermove', e => { if (e.pointerId !== id) return; const norm = (d, room) => { const v = d / clamp(room - 12, 34, 110), a = Math.abs(v); return a < 0.12 ? 0 : Math.sign(v) * Math.min(1, (a - 0.12) / 0.88); }, dx = e.clientX - x0, dy = y0 - e.clientY; fxMove(t.id, norm(dx, dx < 0 ? x0 : innerWidth - x0), norm(dy, dy > 0 ? 200 : innerHeight - y0), dx); show(t, x0, y0, e.clientX, e.clientY); });
+    const el = document.createElement('div'); el.className = 'pad fx'; el.dataset.t = t.id; el.innerHTML = `<svg viewBox="0 0 24 24">${WAY[t.way] || WAY.lr}</svg><b>${t.name}</b><small>${t.hint}</small><div class="fc"></div>`; let id = null, q = null;
+    const up = () => { if (id == null) return; id = null; el.classList.remove('held'); fx.held.delete(t.id); fxUp(t.id); open.splice(open.findIndex(o => o[0] === t), 1); if (open.length) fxView(view, ...open[open.length - 1]); else { view.className = 'hv'; tell = () => {}; } };
+    const put = v => { q.v = v; fxMove(t.id, v); tell(t.id, v); };
+    const zone = e => { const b = box.getBoundingClientRect(); return clamp(Math.floor((e.clientX - b.left) / b.width * 5), 0, 4); };
+    // 回す：つまみの中心から見た指の向き。中心に近すぎるときは読まない
+    const turn = e => { const b = box.getBoundingClientRect(), x = e.clientX - (b.right - DIAL), y = e.clientY - (b.top + b.height / 2); return Math.hypot(x, y) < 14 ? null : Math.atan2(y, x); };
+    el.addEventListener('pointerdown', e => {
+      e.preventDefault(); if (id != null || rec) return; id = e.pointerId; try { el.setPointerCapture(id); } catch (_) {} el.classList.add('held'); fx.held.set(t.id, up); resume(); fxDown(t.id);
+      q = { x0: e.clientX, y0: e.clientY, range: clamp(innerHeight - e.clientY - 18, 60, 130), a: turn(e), v: t.from || 0 }; open.push([t, q]); fxView(view, t, q); if (t.way === 'step') put(zone(e));
+    });
+    el.addEventListener('pointermove', e => {
+      if (e.pointerId !== id) return;
+      if (t.way === 'ud') put(clamp((e.clientY - q.y0 - 5) / q.range, 0, 1)); if (t.way === 'rub') put(e.clientX - q.x0); if (t.way === 'step' && zone(e) !== q.v) put(zone(e));
+      if (t.way === 'turn') { const a = turn(e); if (a == null) { q.a = null; return; } if (q.a != null) { let d = a - q.a; if (d > Math.PI) d -= 2 * Math.PI; if (d < -Math.PI) d += 2 * Math.PI; put(clamp(q.v + d / (1.5 * Math.PI), 0, 1)); } q.a = a; }
+    });
     ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(v => el.addEventListener(v, e => { if (e.pointerId === id) up(); })); box.appendChild(el);
   }
-  box.appendChild(guide);
+  box.appendChild(view);
 }
+const DIAL = 92;                                                                // つまみの中心：右端からの距離
 // 音いじり：選んだ行の、こもり（横）とひびき（縦）。離してもそのまま残る
 function drawXY() { const r = row(selected), el = $('xy'); el.style.setProperty('--c', colorOf(r)); $('xyName').textContent = nameOf(r); $('dot').style.left = 16 + r.x * 68 + '%'; $('dot').style.top = 85 - r.y * 72 + '%'; }
 (() => {

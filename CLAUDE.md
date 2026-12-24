@@ -43,4 +43,4 @@ iPhoneのブラウザで動くWebアプリ。子供といっしょに遊べる�
 - HTML / CSS / JavaScript（Web Audio API）
 - 公開先：GitHub Pages（https が必要。マイクはhttpsのページでしか使えない）
 - 個人の情報・秘密（APIキーなど）はコード・コミットに書かない
-- `proto/` の js・css を変えたら、`proto/index.html` の `?v=` の番号も変える（iPhoneに古い版が残って、直した所が出ないのを防ぐ）。`proto2/` も同じ（`robo.js`・`voice-worker.js` を変えたら、`sound.js` の中の `voice-worker.js?v=` も）。`songs/` を変えたときは、`proto2/index.html`・`test/new.html`・`test/simple.html`・`test/songs.html` の番号も変える。`songs/kits.js` の音色やリズムを変えたら、曲ごとの音量も作り直す（`node tools/gains.js` → `songs/gains.js`）
+- `proto/` の js・css を変えたら、`proto/index.html` の `?v=` の番号も変える（iPhoneに古い版が残って、直した所が出ないのを防ぐ）。`proto2/` も同じ（`robo.js`・`voice-worker.js` を変えたら、`sound.js` の中の `voice-worker.js?v=` も。`fx-worklet.js` を変えたら、`app.js` の中の `fx-worklet.js?v=` も）。`songs/` を変えたときは、`proto2/index.html`・`test/new.html`・`test/simple.html`・`test/songs.html` の番号も変える。`songs/kits.js` の音色やリズムを変えたら、曲ごとの音量も作り直す（`node tools/gains.js` → `songs/gains.js`）
