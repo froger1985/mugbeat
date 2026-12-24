@@ -157,12 +157,36 @@ function addCard(data, sr, saved) {
   const lv = levelOf(data, sr); c.hitGain = Math.min(0.62, 0.17 / lv); c.toneGain = Math.min(0.4, 0.075 / lv);
   cards.set(c.id, c); return c;
 }
+// ===================== 声の加工：ロボ =====================
+// 録った声を、和音ごと（または高さごと）に先に作っておく。もとの声はそのまま残る
+const robos = new Map(), roboWait = new Map(), ANCHOR = { lead: [57, 61, 65, 69, 73, 77, 81], bass: [28, 32, 36, 40, 44, 48] }; let vw = null;
+function voiceWorker() {
+  if (vw) return vw; vw = new Worker('voice-worker.js?v=1'); vw.onerror = e => onError(new Error('声を変えられませんでした ' + (e.message || '')));
+  vw.onmessage = e => { const f = roboWait.get(e.data.key); roboWait.delete(e.data.key); if (f) f.done(e.data.out); }; return vw;
+}
+function makeRobo(c, name, msg, keep) {
+  const key = c.id + ':' + name; if (roboWait.has(key)) return roboWait.get(key).p;
+  let done; const p = new Promise(ok => { done = out => { const b = new AudioBuffer({ length: out[0].length, numberOfChannels: out.length, sampleRate: c.sr }); out.forEach((x, i) => b.copyToChannel(x, i)); if (cards.has(c.id)) keep(b, levelOf(out[0], c.sr)); ok(); }; });
+  roboWait.set(key, { p, done }); voiceWorker().postMessage({ id: c.id, key, sr: c.sr, ...msg }); return p;
+}
+const roboOf = c => { let r = robos.get(c.id); if (!r) { r = { chords: {}, tones: {} }; robos.set(c.id, r); } return r; };
+// want：和音の名前のならび、または 'lead' / 'bass'
+function robo(id, want) {
+  const c = cards.get(id); if (!c) return Promise.resolve(); const r = roboOf(c);
+  if (Array.isArray(want)) return Promise.all([...new Set(want)].filter(n => !r.chords[n]).map(n => makeRobo(c, n, { data: c.data, chord: n }, (buffer, lv) => { r.chords[n] = { buffer, gain: Math.min(0.8, 0.2 / lv) }; })));
+  const head = c.data.slice(0, Math.floor(c.sr * 1.6));
+  return Promise.all(ANCHOR[want].filter(m => !r.tones[m]).map(m => makeRobo(c, m, { data: head, m }, (buffer, lv) => { const t = { m, buffer, gain: Math.min(0.4, 0.075 / lv) }; sustainOf(t); r.tones[m] = t; })));
+}
+const roboChord = (id, name) => { const r = robos.get(id); return r && r.chords[name]; };
+function roboTone(id, low, m) { const r = robos.get(id); if (!r) return null; let best = null; for (const a of ANCHOR[low ? 'bass' : 'lead']) if (r.tones[a] && (!best || Math.abs(a - m) < Math.abs(best.m - m))) best = r.tones[a]; return best; }
+function keepRobo(used) { for (const id of [...robos.keys()]) if (robos.size > 3 && !used.has(id)) robos.delete(id); }
+
 // 端末の中だけに保存（前の版と同じ入れ物なので、前に録った音も使える）
 let dbp = null;
 const db = () => dbp || (dbp = new Promise((ok, ng) => { const r = indexedDB.open('mugbeat', 1); r.onupgradeneeded = () => r.result.createObjectStore('cards', { keyPath: 'id' }); r.onsuccess = () => ok(r.result); r.onerror = () => ng(r.error); }));
 const store = async (mode, f) => (await db()).transaction('cards', mode).objectStore('cards')[f[0]](f[1]);
 const save = c => store('readwrite', ['put', { id: c.id, num: c.num, sr: c.sr, data: c.data, created: c.created }]).catch(e => console.warn(e));
-const drop = id => { cards.delete(id); return store('readwrite', ['delete', id]).catch(() => {}); };
+const drop = id => { cards.delete(id); robos.delete(id); return store('readwrite', ['delete', id]).catch(() => {}); };
 async function restore() {
   try {
     const r = await store('readonly', ['getAll']), all = await new Promise((ok, ng) => { r.onsuccess = () => ok(r.result); r.onerror = () => ng(r.error); });
@@ -170,5 +194,5 @@ async function restore() {
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
   } catch (e) { console.warn('load failed', e); }
 }
-window.SND = { start, songs, percs, load, loadSong, forget, cards, addCard, save, drop, restore, trimAndNormalize, sustainOf, tuneOf, set onError(f) { onError = f; } };
+window.SND = { start, songs, percs, load, loadSong, forget, cards, addCard, save, drop, restore, trimAndNormalize, sustainOf, tuneOf, robo, roboChord, roboTone, keepRobo, set onError(f) { onError = f; } };
 })();
