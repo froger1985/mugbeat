@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#15161a">
 <title>Mugbeat</title>
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 <div id="start" class="overlay">
@@ -26,6 +26,10 @@
     <button id="pocketBtn" aria-label="録った音"><svg viewBox="0 0 24 24"><path d="M4 7h16l-1.5 12a2 2 0 0 1-2 1.8h-9a2 2 0 0 1-2-1.8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8 7V5.5a4 4 0 0 1 8 0V7" fill="none" stroke="currentColor" stroke-width="2"/></svg><span id="pocketCount">0</span></button>
   </header>
   <div id="pop" class="pop hidden"><span>はやさ</span><input type="range" id="tempo" min="60" max="200" step="1"><b id="popVal"></b></div>
+
+  <!-- 4小節分のコード。鳴っている小節が光る。タップで変える -->
+  <section id="chords" class="chords"></section>
+  <div id="chPop" class="chpop hidden"></div>
 
   <!-- 1小節＝16マス。見えているものが、鳴っているもののすべて -->
   <section id="rows"></section>
@@ -64,7 +68,7 @@
 <script src="../songs/gains.js?v=4"></script>
 <script src="../songs/pitch.js?v=4"></script>
 <script src="sound.js?v=2"></script>
-<script src="app.js?v=6"></script>
+<script src="app.js?v=7"></script>
 <script src="../proto/nozoom.js?v=1"></script>
 </body>
 </html>
