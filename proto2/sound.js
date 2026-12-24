@@ -177,6 +177,40 @@ function pieces(c) {
   return c.cut8 = cuts.map((x, i) => ({ at: Math.max(0, x * hop / sr - 0.004), dur: len(i) * hop / sr, gain: Math.min(2, Math.max(1, Math.sqrt(top / loud(i)))) }));
 }
 
+// ===================== 録った音を、太鼓にする =====================
+// don：うんと低くする。はじめだけ高くして、すぐ落とすと「ドン」になる　tan：短く、するどくする
+function shape(c, kind) {
+  c.shapes = c.shapes || {}; if (c.shapes[kind]) return c.shapes[kind];
+  const d = c.data, sr = c.sr, N = Math.floor(sr * (kind === 'don' ? 0.42 : 0.22)), out = new Float32Array(N), at = p => { const i = Math.floor(p), r = p - i; return i + 1 < d.length ? d[i] * (1 - r) + d[i + 1] * r : 0; };
+  if (kind === 'don') {
+    const base = Math.min(0.45, Math.max(0.045, 52 / (c.pitch || strongest(d, sr)))); let p = 0, l1 = 0, l2 = 0, hi = 0;      // いちばん強い高さが、約52Hzになる速さで読む
+    for (let i = 0; i < N; i++) {
+      const t = i / sr, back = d.length * 0.9; if (p > back) p -= back * 0.5; const x = at(p); p += base * (1 + 3.2 * Math.exp(-t / 0.028));
+      const k = 1 - Math.exp(-2 * Math.PI * (130 + 900 * Math.exp(-t / 0.02)) / sr); l1 += (x - l1) * k; l2 += (l1 - l2) * k;      // 高い所は、すぐ消す
+      hi = at(i * 0.55) * Math.exp(-t / 0.006); out[i] = l2 * Math.exp(-t / 0.13) + hi * 0.25;
+    }
+  } else {
+    const h = 1 - Math.exp(-2 * Math.PI * 320 / sr); let l = 0, last = 0;
+    for (let i = 0; i < N; i++) {
+      const t = i / sr; let x = 0; for (const [w, a] of [[0, 0.7], [0.011, 0.8], [0.023, 1]]) if (t >= w) x += a * at((t - w) * sr * 1.45) * Math.exp(-(t - w) / (w === 0.023 ? 0.055 : 0.007));      // 3回かさねて「タン」のザラッとした頭を作る
+      l += (x - l) * h; const y = x - l; out[i] = y + (y - last) * 1.6; last = y;
+    }
+  }
+  const top = () => { let v = 1e-6; for (let i = 0; i < N; i++) v = Math.max(v, Math.abs(out[i])); return v; };
+  if (kind === 'tan') for (let n = 0; n < 4 && bright(out, sr) < 0.3; n++) {      // つくえや声のような丸い音は、つぶして高い成分を作り、低い所を引く。するどくなるまでくり返す
+    const p = top(), k = 1 - Math.exp(-2 * Math.PI * 1500 / sr); let l = 0; for (let i = 0; i < N; i++) { const x = Math.tanh(out[i] / p * 3.5); l += (x - l) * k; out[i] = (x - l * 0.55) * Math.exp(-i / sr / 0.09); }
+  }
+  const pk = top(), drive = kind === 'don' ? 2.2 : 2.6; for (let i = 0; i < N; i++) out[i] = Math.tanh(out[i] / pk * drive) * Math.min(1, (N - i) / (sr * 0.02)); const q = top();
+  for (let i = 0; i < N; i++) out[i] /= q; const buffer = mono(N, sr); buffer.copyToChannel(out, 0); const lv = levelOf(out, sr);
+  return c.shapes[kind] = { buffer, gain: kind === 'don' ? Math.min(0.75, 0.3 / lv) : Math.min(0.6, 0.15 / lv) };
+}
+// 高い所（約1.5kHzより上）が、どれくらい入っているか 0〜1
+function bright(d, sr) { const k = 1 - Math.exp(-2 * Math.PI * 1500 / sr); let a = 0, b = 0, h = 0, e = 1e-12; for (const x of d) { a += (x - a) * k; const y = x - a; b += (y - b) * k; const z = y - b; h += z * z; e += x * x; } return h / e; }
+// 高さがはっきりしない音で、いちばん強い高さをざっと探す
+function strongest(d, sr) {
+  const n = Math.min(d.length, Math.floor(sr * 0.12)); let best = 0, hz = 400; for (let f = 90; f < 3200; f *= 1.045) { let a = 0, b = 0; const w = 2 * Math.PI * f / sr; for (let i = 0; i < n; i += 2) { a += d[i] * Math.cos(w * i); b += d[i] * Math.sin(w * i); } const e = a * a + b * b; if (e > best) { best = e; hz = f; } } return hz;
+}
+
 // ===================== 声の加工：ロボ =====================
 // 録った声を、和音ごと（または高さごと）に先に作っておく。もとの声はそのまま残る
 const robos = new Map(), roboWait = new Map(), ANCHOR = { lead: [57, 61, 65, 69, 73, 77, 81], bass: [28, 32, 36, 40, 44, 48] }; let vw = null;
@@ -214,5 +248,5 @@ async function restore() {
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
   } catch (e) { console.warn('load failed', e); }
 }
-window.SND = { start, low, songs, percs, load, loadSong, forget, cards, addCard, save, drop, restore, trimAndNormalize, sustainOf, tuneOf, pieces, robo, roboChord, roboTone, keepRobo, set onError(f) { onError = f; } };
+window.SND = { start, low, songs, percs, load, loadSong, forget, cards, addCard, save, drop, restore, trimAndNormalize, sustainOf, tuneOf, pieces, shape, robo, roboChord, roboTone, keepRobo, set onError(f) { onError = f; } };
 })();

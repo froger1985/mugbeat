@@ -103,9 +103,25 @@ button:disabled { opacity: .3; }
 
 /* 重ねる画面 */
 .overlay { position: fixed; inset: 0; z-index: 20; background: var(--bg); }
-#start { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; text-align: center; }
-.start-title { font-size: 40px; font-weight: 800; } .start-sub { color: var(--sub); margin-top: -10px; }
-.start-btn { font-size: 22px; font-weight: 700; padding: 20px 30px; background: var(--tap); color: #0e2a1c; border-radius: 20px; margin-top: 12px; } .start-note { color: var(--sub); font-size: 14px; }
+#start, #take { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; text-align: center; }
+.start-title { font-size: 34px; font-weight: 800; margin-bottom: 22px; }
+.start-btn { width: 100%; max-width: 420px; font-size: 22px; font-weight: 700; padding: 24px 16px; border-radius: 20px; } .start-btn small { display: block; font-size: 12.5px; font-weight: 400; margin-top: 7px; opacity: .8; }
+.start-btn.song { background: #ffd84d; color: #15161a; } .start-btn.grown { background: var(--rec); } .start-btn.wait { animation: optw .35s infinite alternate; } .start-note { color: var(--sub); font-size: 12.5px; margin: 14px 0 0; }
+/* 1から作る：はじめの1つを録る */
+#take h2 { margin: 0; font-size: 23px; line-height: 1.5; } #take p { margin: 0; color: var(--sub); font-size: 13.5px; line-height: 1.8; } #take #takeNote { font-size: 14px; margin-top: 22px; }
+#takeBack { position: absolute; left: 12px; top: calc(env(safe-area-inset-top) + 10px); height: 42px; padding: 0 16px; font-size: 14px; }
+#bigRec { width: 176px; height: 176px; margin-top: 20px; border-radius: 50%; background: var(--rec); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; font-size: 19px; font-weight: 700; box-shadow: 0 0 0 14px rgba(229,72,77,.22); touch-action: none; } #bigRec svg { width: 44px; height: 44px; }
+#bigRec.on { background: #b8373c; } #bigRec.live { background: #ff7a7e; animation: ring .7s ease-in-out infinite alternate; } @keyframes ring { from { box-shadow: 0 0 0 14px rgba(229,72,77,.35); } to { box-shadow: 0 0 0 28px rgba(229,72,77,.35); } }
+/* 1から作る：下の板 */
+.growing .rowbar, .growing .modes, .growing .play, .nochord #chords { display: none; } .growing .r { max-height: 41px; } .growing #rows { min-height: 0; }
+.grow { flex: none; margin: 0 -12px calc(-8px - env(safe-area-inset-bottom)); padding: 14px 14px calc(env(safe-area-inset-bottom) + 14px); background: #1b1d23; border-radius: 22px 22px 0 0; box-shadow: 0 -10px 30px rgba(0,0,0,.5); }
+.gsteps { display: flex; gap: 6px; margin-bottom: 12px; } .gsteps i { flex: 1; height: 5px; border-radius: 3px; background: #3a3d47; } .gsteps .d { background: #ffd84d; }
+.grow h2 { margin: 0; font-size: 19px; } .grow p { margin: 4px 0 10px; color: var(--sub); font-size: 12.5px; line-height: 1.5; }
+.grow .opt { background: #2a2c34; min-height: 56px; font-size: 12.5px; gap: 7px; } #growPads { height: 108px; display: flex; } #growPads:has(.two) { height: 64px; } #pads.two { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr; } #pads.two .pad { font-size: 15px; } .pad.soft { opacity: .62; } #growPads .tone i { bottom: 5px; transform: scaleY(.7); transform-origin: bottom; }
+.gtwo { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; } .gtwo .mode { touch-action: none; } .gtwo small { display: block; font-size: 9.5px; font-weight: 400; opacity: .85; line-height: 1.2; }
+#growNext { display: block; width: 100%; height: 54px; border-radius: 15px; background: #ffd84d; color: #15161a; font-size: 18px; font-weight: 700; }
+.r.born { animation: born .45s ease-out; } @keyframes born { from { transform: translateY(26px); opacity: 0; } }
+@media (max-height: 600px) { .grow { padding-top: 10px; } .gsteps { margin-bottom: 7px; } .grow h2 { font-size: 16px; } .grow p { margin: 2px 0 7px; font-size: 11.5px; } .grow .opt { min-height: 48px; gap: 5px; } .gtwo { margin: 7px 0; } .gtwo .mode { height: 40px; } #growNext { height: 46px; font-size: 16px; } #growPads { height: 92px; } }
 .sheet { display: flex; flex-direction: column; padding: calc(env(safe-area-inset-top) + 10px) 14px calc(env(safe-area-inset-bottom) + 10px); }
 .sheet-head { display: flex; justify-content: space-between; align-items: center; font-size: 19px; flex: none; } .sheet-head button { height: 42px; padding: 0 16px; font-size: 14px; }
 #shNote { margin: 6px 0 10px; font-size: 12px; line-height: 1.6; color: var(--sub); flex: none; }
@@ -115,7 +131,7 @@ button:disabled { opacity: .3; }
 .opt { min-height: 52px; padding: 7px 8px; font-size: 13px; font-weight: 700; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border: 2px solid transparent; text-align: center; touch-action: pan-y; }
 .opt small { font-size: 10.5px; font-weight: 400; color: var(--sub); line-height: 1.35; } .opt.on { border-color: #ffd84d; } .opt.big { min-height: 66px; font-size: 15px; color: #15161a; background: var(--c); } .opt.big small { color: rgba(0,0,0,.65); }
 .opt em { font-style: normal; font-size: 9px; background: #ffd84d; color: #15161a; border-radius: 6px; padding: 1px 6px; }
-.opt.fresh { min-height: 64px; border: 2px dashed #7be0a4; color: #7be0a4; font-size: 15px; margin-bottom: 8px; } .opt.fresh.on { border-style: solid; border-color: #ffd84d; }
+.opt.fresh { min-height: 64px; background: var(--rec); font-size: 16px; margin-bottom: 8px; } .opt.fresh small { color: rgba(255,255,255,.85); }
 .opt.danger { color: #ff8a8d; } .opt.to { color: var(--c); } .opt.wait { animation: optw .35s infinite alternate; } @keyframes optw { to { opacity: .4; } }
 .mini { display: grid; grid-template-columns: repeat(16, 1fr); gap: 1px; width: 100%; height: 13px; } .mini i { background: #3a3d48; border-radius: 1px; } .mini i.x { background: var(--c, #ffd84d); } .mini i.w { background: color-mix(in srgb, var(--c, #ffd84d) 50%, #3a3d48); }
 .volrow { display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--sub); } .volrow input { flex: 1; height: 44px; accent-color: #ffd84d; }

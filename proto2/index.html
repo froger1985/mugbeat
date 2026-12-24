@@ -7,14 +7,23 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#15161a">
 <title>Mugbeat</title>
-<link rel="stylesheet" href="style.css?v=11">
+<link rel="stylesheet" href="style.css?v=12">
 </head>
 <body>
 <div id="start" class="overlay">
   <div class="start-title">Mugbeat</div>
-  <div class="start-sub">音だけ版 2</div>
-  <button id="startBtn" class="start-btn">タップしてはじめる</button>
-  <p class="start-note">音が出ないときは、iPhoneのマナーモードを切ってね</p>
+  <button id="startBtn" class="start-btn song">曲で遊ぶ<small>できている曲を、いじって遊ぶ</small></button>
+  <button id="startGrow" class="start-btn grown">1から作る<small>音を1つ録って、曲に育てる</small></button>
+  <p class="start-note">音が出ないときは、マナーモードを切ってね</p>
+</div>
+
+<!-- 1から作る：はじめの1つを録る -->
+<div id="take" class="overlay hidden">
+  <button id="takeBack">← もどる</button>
+  <h2>まわりの物を<br>1つ、たたいてみよう</h2>
+  <p>コップ、つくえ、なべのふた。<br>「ポン」という声でもOK</p>
+  <button id="bigRec" class="recb"><svg viewBox="0 0 24 24"><rect x="8.5" y="2.5" width="7" height="12" rx="3.5" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3.5M8.5 21.5h7" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>音をとる</button>
+  <p id="takeNote"></p>
 </div>
 
 <main id="app">
@@ -40,6 +49,20 @@
   <!-- 1小節＝16マス。見えているものが、鳴っているもののすべて -->
   <section id="rows"></section>
 
+  <!-- 1から作るとき：下の板。段ごとに行が1つずつ増える -->
+  <section id="grow" class="grow hidden">
+    <div id="growSteps" class="gsteps"></div>
+    <h2 id="growTitle"></h2>
+    <p id="growNote"></p>
+    <div id="growTypes" class="grid g3"></div>
+    <div id="growPads" class="hidden"></div>
+    <div class="gtwo">
+      <button id="growRec" class="mode rec recb"><svg viewBox="0 0 24 24"><rect x="8.5" y="2.5" width="7" height="12" rx="3.5" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3.5M8.5 21.5h7" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg><span>べつの音を録る<small>押している間</small></span></button>
+      <button id="growTap" class="mode tap"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="8" rx="9" ry="3.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 8v8c0 1.9 4 3.5 9 3.5s9-1.6 9-3.5V8" fill="none" stroke="currentColor" stroke-width="2"/></svg><i class="lamp"></i>たたいて入れる</button>
+    </div>
+    <button id="growNext"></button>
+  </section>
+
   <!-- 選んでいる行を変える -->
   <section class="rowbar">
     <span id="selName"></span>
@@ -50,7 +73,7 @@
 
   <!-- 音をとる（マイク）／たたいて入れる（記録）：名前・アイコン・色を完全に分ける -->
   <section class="modes">
-    <button id="rec" class="mode rec"><svg viewBox="0 0 24 24"><rect x="8.5" y="2.5" width="7" height="12" rx="3.5" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3.5M8.5 21.5h7" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>音をとる</button>
+    <button id="rec" class="mode rec recb"><svg viewBox="0 0 24 24"><rect x="8.5" y="2.5" width="7" height="12" rx="3.5" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3.5M8.5 21.5h7" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>音をとる</button>
     <button id="tap" class="mode tap"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="8" rx="9" ry="3.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 8v8c0 1.9 4 3.5 9 3.5s9-1.6 9-3.5V8" fill="none" stroke="currentColor" stroke-width="2"/></svg><i class="lamp"></i>たたいて入れる</button>
     <button id="fxBtn" class="mode fx">エフェクト</button>
   </section>
@@ -73,8 +96,8 @@
 <script src="../songs/kits.js?v=5"></script>
 <script src="../songs/gains.js?v=5"></script>
 <script src="../songs/pitch.js?v=5"></script>
-<script src="sound.js?v=4"></script>
-<script src="app.js?v=13"></script>
+<script src="sound.js?v=5"></script>
+<script src="app.js?v=14"></script>
 <script src="../proto/nozoom.js?v=1"></script>
 </body>
 </html>
