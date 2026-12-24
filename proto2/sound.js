@@ -159,6 +159,24 @@ function addCard(data, sr, saved) {
   const lv = levelOf(data, sr); c.hitGain = Math.min(0.62, 0.17 / lv); c.toneGain = Math.min(0.4, 0.075 / lv);
   cards.set(c.id, c); return c;
 }
+// ===================== 声の加工：きざむ =====================
+// 音の切れ目を探して、最大8つの「かけら」に分ける。返り値は [{ at, dur, gain }]（秒）
+function pieces(c) {
+  if (c.cut8) return c.cut8; const d = c.data, sr = c.sr, hop = Math.floor(sr * 0.005), n = Math.max(1, Math.floor(d.length / hop)), B = [300, 1000, 3000].map(f => 1 - Math.exp(-2 * Math.PI * f / sr)), l = [0, 0, 0];
+  const E = [0, 1, 2, 3].map(() => new Float32Array(n)), all = new Float32Array(n); let top = 1e-9;
+  for (let i = 0; i < n * hop; i++) { const x = d[i], k = i / hop | 0; for (let j = 0; j < 3; j++) l[j] += (x - l[j]) * B[j]; const v = [l[0], l[1] - l[0], l[2] - l[1], x - l[2]]; for (let j = 0; j < 4; j++) E[j][k] += v[j] * v[j]; all[k] += x * x; }
+  const soft = a => a.map((_, i) => { let s = 0, m = 0; for (let k = Math.max(0, i - 2); k <= Math.min(n - 1, i + 2); k++) { s += a[k]; m++; } return s / m; }), S4 = E.map(soft), A = soft(all); for (const v of A) if (v > top) top = v;
+  // 急に強くなった所、音の種類が変わった所（高さの帯ごとの増え方）を点数にする
+  const L = S4.map(a => a.map(v => Math.log(v + top * 0.004))), nov = new Float32Array(n); for (let i = 3; i < n - 3; i++) for (const a of L) nov[i] += Math.max(0, a[i + 3] - a[i - 3]);
+  let peak = 0; for (const v of nov) if (v > peak) peak = v; const th = Math.max(1.1, peak * 0.22), gap = 18, cand = [];
+  for (let i = gap; i < n - 14; i++) { if (nov[i] < th) continue; let best = true; for (let k = Math.max(0, i - 12); k <= Math.min(n - 1, i + 12); k++) if (nov[k] > nov[i] || (nov[k] === nov[i] && k < i)) { best = false; break; } if (best) cand.push(i); }
+  const cuts = [0]; for (const i of cand.sort((a, b) => nov[b] - nov[a])) { let low = Infinity, at = i; for (let k = Math.max(0, i - 8); k <= i + 1; k++) low = Math.min(low, A[k]); for (let k = i + 3; k >= i - 8 && k >= 0; k--) if (all[k] <= low * 1.8 + top * 0.002) { at = k + 1; break; } if (cuts.length < 8 && at >= gap && cuts.every(x => Math.abs(x - at) >= gap)) cuts.push(at); }
+  cuts.sort((a, b) => a - b); const len = i => (cuts[i + 1] ?? n) - cuts[i];
+  while (cuts.length < 8) { let w = 0; for (let i = 1; i < cuts.length; i++) if (len(i) > len(w)) w = i; if (len(w) < 64) break; cuts.splice(w + 1, 0, cuts[w] + (len(w) >> 1)); }      // 長すぎるかけら（0.32秒以上）は半分に
+  const loud = i => { let m = 1e-9; for (let k = cuts[i]; k < cuts[i] + len(i); k++) m = Math.max(m, A[k]); return m; };
+  return c.cut8 = cuts.map((x, i) => ({ at: Math.max(0, x * hop / sr - 0.004), dur: len(i) * hop / sr, gain: Math.min(2, Math.max(1, Math.sqrt(top / loud(i)))) }));
+}
+
 // ===================== 声の加工：ロボ =====================
 // 録った声を、和音ごと（または高さごと）に先に作っておく。もとの声はそのまま残る
 const robos = new Map(), roboWait = new Map(), ANCHOR = { lead: [57, 61, 65, 69, 73, 77, 81], bass: [28, 32, 36, 40, 44, 48] }; let vw = null;
@@ -196,5 +214,5 @@ async function restore() {
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
   } catch (e) { console.warn('load failed', e); }
 }
-window.SND = { start, low, songs, percs, load, loadSong, forget, cards, addCard, save, drop, restore, trimAndNormalize, sustainOf, tuneOf, robo, roboChord, roboTone, keepRobo, set onError(f) { onError = f; } };
+window.SND = { start, low, songs, percs, load, loadSong, forget, cards, addCard, save, drop, restore, trimAndNormalize, sustainOf, tuneOf, pieces, robo, roboChord, roboTone, keepRobo, set onError(f) { onError = f; } };
 })();
