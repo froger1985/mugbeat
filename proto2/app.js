@@ -131,10 +131,10 @@ function duck(t) {
 
 // ===================== 1つの音を鳴らす =====================
 function fire(buf, to, t, vol, o = {}) {
-  const s = ctx.createBufferSource(), g = gainNode(0); s.buffer = buf; s.playbackRate.value = o.rate || 1; g.gain.setValueAtTime(vol, t);
+  const s = ctx.createBufferSource(), g = gainNode(0); s.buffer = buf; s.playbackRate.value = (o.rate || 1) * fx.fast; g.gain.setValueAtTime(vol, t);
   if (o.loop) { s.loop = true; s.loopStart = o.loop[0]; s.loopEnd = o.loop[1]; }
   if (o.at != null) { g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + 0.004); }       // とちゅうから鳴らすときは、頭をなめらかに
-  s.connect(g).connect(to); s.start(t, o.at || 0); const v = { s, g, t }; voices.add(v); s.onended = () => { voices.delete(v); g.disconnect(); };
+  s.connect(g).connect(to); s.start(t, o.at || 0); const v = { s, g, t, rate: o.rate || 1 }; voices.add(v); s.onended = () => { voices.delete(v); g.disconnect(); };
   const off = (at, rel = o.rel || 0.1) => { g.gain.setValueAtTime(vol, at); g.gain.setTargetAtTime(0, at, rel / 4); try { s.stop(at + rel * 1.5 + 0.02); } catch (e) {} };
   if (o.dur != null) off(t + o.dur, o.rel); return { off };
 }
@@ -145,21 +145,23 @@ function fireRobo(c, to, t, vol, at, gone = 0) {
   const bar = 240 / S.bpm, X = 0.012, parts = [], total = c.buffer.duration, voiceOf = b => SND.roboChord(c.id, S.ch[b % 4]) || S.ch.map(n => SND.roboChord(c.id, n)).find(Boolean); let off = gone, b = at.bar, left = (16 - at.pos) * bar / 16, dead = false;
   if (S.ch.some(n => !SND.roboChord(c.id, n))) SND.robo(c.id, S.ch);
   if (!voiceOf(b)) return fire(c.buffer, to, t, c.hitGain * vol, gone ? { at: gone } : {});
-  const begin = q => {
-    const v = voiceOf(q.b), s = ctx.createBufferSource(), g = gainNode(0), amp = v.gain * vol, { t0, off, len } = q; s.buffer = v.buffer; s.connect(g).connect(to);
+  const F = fx.fast, begin = q => {                                               // off・len は声の中の秒数。早回しのときは、その分だけ早く読み終わる
+    const v = voiceOf(q.b), s = ctx.createBufferSource(), g = gainNode(0), amp = v.gain * vol, { t0, off, len } = q; s.buffer = v.buffer; s.playbackRate.value = F; s.connect(g).connect(to);
     g.gain.setValueAtTime(off ? 0 : amp, t0); if (off) g.gain.linearRampToValueAtTime(amp, t0 + X); s.start(t0, off);
-    if (off + len < v.buffer.duration) { g.gain.setValueAtTime(amp, t0 + len); g.gain.linearRampToValueAtTime(0, t0 + len + X); s.stop(t0 + len + X + 0.01); }
-    const h = { s, g, t: t0 }; voices.add(h); s.onended = () => { voices.delete(h); g.disconnect(); }; Object.assign(q, { s, g, ch: S.ch[q.b % 4] });
+    if (off + len < v.buffer.duration) { g.gain.setValueAtTime(amp, t0 + len / F); g.gain.linearRampToValueAtTime(0, t0 + len / F + X); s.stop(t0 + len / F + X + 0.01); }
+    const h = { s, g, t: t0, rate: 1 }; voices.add(h); s.onended = () => { voices.delete(h); g.disconnect(); }; Object.assign(q, { s, g, amp, ch: S.ch[q.b % 4] });
   };
-  while (off < total) { const q = { t0: t + off - gone, off, len: Math.max(0.02, left), b }; begin(q); parts.push(q); off += q.len; left = bar; b++; }
+  while (off < total) { const q = { t0: t + (off - gone) / F, off, len: Math.max(0.02, left), b }; begin(q); parts.push(q); off += q.len; left = bar; b++; }
   const rechord = () => { if (!dead) for (const q of parts) if (q.t0 > ctx.currentTime + 0.03 && q.ch !== S.ch[q.b % 4]) { try { q.s.stop(q.t0); } catch (e) {} begin(q); } };
-  return { robo: true, rechord, off: (when, rel) => { dead = true; parts.forEach(({ s, g, t0 }) => { try { if (t0 >= when) { s.stop(t0); return; } g.gain.cancelScheduledValues(when); g.gain.setTargetAtTime(0, when, rel / 4); s.stop(when + rel * 1.5 + 0.02); } catch (e) {} }); } };
+  // とちゅうで曲の速さが変わったら、いま鳴っている和音のまま言い終わる（次の和音につなぐ時刻が、もう合わないため）
+  const hold = () => { if (dead) return; dead = true; const now = ctx.currentTime; for (const q of parts) try { if (q.t0 > now) q.s.stop(q.t0); else if (now < q.t0 + q.len / F) { q.g.gain.cancelScheduledValues(now); q.g.gain.setValueAtTime(q.amp, now); q.s.stop(now + 60); } } catch (e) {} };
+  return { robo: true, rechord, hold, off: (when, rel) => { dead = true; parts.forEach(({ s, g, t0 }) => { try { if (t0 >= when) { s.stop(t0); return; } g.gain.cancelScheduledValues(when); g.gain.setTargetAtTime(0, when, rel / 4); s.stop(when + rel * 1.5 + 0.02); } catch (e) {} }); } };
 }
 const rechord = () => { for (const k in lastCard) if (lastCard[k].rechord) lastCard[k].rechord(); };
 // きざんだ声のかけらを1つ鳴らす。ロボのときは、その小節の和音の声から同じ所を切り出す
-function playPiece(c, fx, cell, to, t, vol, bar) {
-  const ps = SND.pieces(c), p = ps[((parseInt(cell, 10) || 1) - 1) % ps.length], v = fx === 'robo' && (SND.roboChord(c.id, S.ch[bar % 4]) || S.ch.map(n => SND.roboChord(c.id, n)).find(Boolean));
-  return fire(v ? v.buffer : c.buffer, to, t, Math.min(1, (v ? v.gain : c.hitGain) * p.gain) * vol, { at: p.at, dur: p.dur, rel: 0.02 });
+function playPiece(c, kind, cell, to, t, vol, bar) {
+  const ps = SND.pieces(c), p = ps[((parseInt(cell, 10) || 1) - 1) % ps.length], v = kind === 'robo' && (SND.roboChord(c.id, S.ch[bar % 4]) || S.ch.map(n => SND.roboChord(c.id, n)).find(Boolean));
+  return fire(v ? v.buffer : c.buffer, to, t, Math.min(1, (v ? v.gain : c.hitGain) * p.gain) * vol, { at: p.at, dur: p.dur / fx.fast, rel: 0.02 });
 }
 function hitCard(c, d, to, t, v, gone) { const x = shaped(d) ? SND.shape(c, d.fx) : { buffer: c.buffer, gain: c.hitGain }; return fire(x.buffer, to, t, x.gain * v, gone ? { at: gone } : {}); }
 function playHit(r, cell, t, vel = 1, at = where(), gone = 0) {
@@ -209,7 +211,7 @@ function tick() {
   try {
     while (nextT < ctx.currentTime + AHEAD) {
       if (step === 0 && pending && pending.ready && !fx.mode) { commitSong(); bar = 0; }
-      const sd = 15 / S.bpm, g = kit(S.song), t0 = nextT, t = t0 + (step % 2 ? S.sw * sd : 0), ch = chordNow(), vel = () => g.raw ? 1 : 0.93 + Math.random() * 0.14;
+      const sd = 15 / S.bpm / fx.fast, g = kit(S.song), t0 = nextT, t = t0 + (step % 2 ? S.sw * sd : 0), ch = chordNow(), vel = () => g.raw ? 1 : 0.93 + Math.random() * 0.14;
       line.push({ t: t0, step, bar, sd }); if (line.length > 320) line.shift();
       if (step === 0) barHead(t0);
       for (const r of S.rows) {
@@ -218,7 +220,7 @@ function tick() {
         let c = r.cells[step];
         if (c === '.' && r.id === 'snare' && fillOn(bar)) { const f = fillOf()[step]; if (f && f !== '.') c = f; }      // 8小節目の自動おかず
         if (c === '.') continue;
-        if (r.snd.card && !r.snd.cut) { const n = SND.cards.get(r.snd.card); if (n) { if (bar % everyOf(r, n, sd)) continue; } }   // 1小節より長い声は、言い終わるまで待つ
+        if (r.snd.card && !r.snd.cut) { const n = SND.cards.get(r.snd.card); if (n) { if (bar % everyOf(r, n, 15 / S.bpm)) continue; } }   // 1小節より長い声は、言い終わるまで待つ
         playHit(r, c, t + (r.id === 'kick' || g.raw ? 0 : Math.random() * 0.004), vel(), { bar, pos: step }); if (r.id === 'kick' && c === 'X' && r.on) duck(t);
       }
       fxStep(t0, sd); vis.push([t0, step, bar]); nextT += sd; if (++step === 16) { step = 0; bar = (bar + 1) % 8; }
@@ -246,20 +248,21 @@ const later = []; const visual = (t, f) => later.push([t, f]);
 })();
 
 // ===================== エフェクト =====================
-// 全体 → もりあげ（低い音を消す）→ もぐる（こもる）→ ゆらす → パタパタ → そのまま ／ つかむ（スクラッチ・ちぢめる・テープ）／ やまびこ
+// 全体 → もりあげ（低い音を消す）→ もぐる（こもる）→ ゆらす → そのまま ／ つかむ（テープ・ちぢめる・スクラッチ）／ やまびこ
 // 動かし方は3種類：押すだけ・左右・上下。効果らしい動きを割り当てる
 const TRICKS = [
-  { id: 'dive', name: 'もぐる', way: 'down', hint: '下へ引く', say: '下へ引くほど深くもぐる。<br>離すと次の頭で浮かぶ' }, { id: 'tape', name: 'テープ', way: 'down', hint: '下へ引く', say: '下へ引くと遅くなり、止まる。<br>もっと引くと、逆に回る' },
-  { id: 'stutter', name: 'ちぢめる', way: 'step', hint: '左右で5段', say: '左右で、くり返す長さが変わる。離すと続きから' }, { id: 'scratch', name: 'スクラッチ', way: 'rub', hint: 'こする', say: '左右にこする。<br>勢いよくはじくと、<br>大きく戻る' },
+  { id: 'dive', name: 'もぐる', way: 'down', hint: '下へ引く', say: '下へ引くほど深くもぐる。<br>離すと次の頭で浮かぶ' }, { id: 'tape', name: 'テープ', way: 'shuttle', hint: '左右に動かす', say: '右へ動かすと早回し。<br>左へ動かすと遅くなり、止まって、逆に回る' },
+  { id: 'stutter', name: 'ちぢめる', way: 'step', hint: '左右で5段', say: '左右で、くり返す長さが変わる。離すと続きから' }, { id: 'scratch', name: 'スクラッチ', way: 'rub', hint: 'こする', say: '押すだけで、拍に合う。<br>左右に動かすと、<br>自分でこすれる' },
   { id: 'rise', name: 'もりあげ', way: 'push', hint: '押すだけ', say: '押している間、だんだん高まる。離すと次の頭で決まる' }, { id: 'drums', name: 'ドラムだけ', way: 'push', hint: '押すだけ', say: 'メロディとベースが消える。離すと全部戻る' },
   { id: 'echo', name: 'やまびこ', way: 'push', hint: '押すだけ', say: '曲が止まり、直前の音だけが遠ざかっていく' }, { id: 'wobble', name: 'ゆらす', way: 'up', hint: '上へ動かす', say: '拍に合わせてゆれる。<br>上へ動かすほど細かい' },
 ];
 const DIV = [0.5, 1, 2, 4, 8], WOB = [4, 2, 4 / 3, 1, 0.5], WOBSAY = ['ウォン…ウォン…', 'ウォンウォン', 'ワウワウワウ', 'ワワワワワワ', 'ブブブブブブ'];      // ちぢめる：1拍をいくつに分けるか　ゆらす：1回のゆれの長さ（マス）
-const tapeSpeed = v => v < 0.45 ? 1 - v / 0.45 : v < 0.6 ? 0 : (0.6 - v) / 0.4 * 1.3;       // テープ：引いた量 → 速さ（まん中で止まり、その先は逆回転）
-const DECK = ['tape', 'stutter', 'scratch'], ECHO = 0.75;                        // 曲の進みごと動かすもの　やまびこの間隔（拍）
+// テープ：指の位置（-1〜1）→ 速さ。右＝早回し（2倍まで）、左＝遅くなり、まん中で止まり、その先は逆回転
+const tapeSpeed = v => v >= 0 ? 1 + v : v > -0.45 ? 1 + v / 0.45 : v > -0.6 ? 0 : (v + 0.6) / 0.4 * 1.3;
+const DECK = ['tape', 'stutter'], ECHO = 0.75;                                  // 曲の進みごと動かすもの　やまびこの間隔（拍）
 let tell = () => {};                                                            // 押している間の絵に、進み具合を伝える
-const fx = { held: new Map(), rise: null, dive: null, drums: null, echo: null, wob: null, grab: null, mode: null, lag: 0, landAt: 0, flick: 0, side: 0, onLand: null };
-const dryLevel = () => fx.mode || fx.echo ? 0 : 1;
+const fx = { held: new Map(), rise: null, dive: null, drums: null, echo: null, wob: null, grab: null, mode: null, lag: 0, landAt: 0, fast: 1, tape: null, rub: false, side: 0 };      // fast：曲の速さ（早回し）
+const dryLevel = () => fx.mode || fx.echo ? 0 : fx.rub ? 0.8 : 1;
 function glide(p, v, tc, t = ctx.currentTime) { const now = p.value; p.cancelScheduledValues(t); p.setValueAtTime(now, t); p.setTargetAtTime(v, t, tc); }
 function setupFx() {
   fx.hp = filterNode('highpass', 10, 0.7); fx.sea = filterNode('lowpass', 20000, 0.7); fx.lp = filterNode('lowpass', 20000, 0.7); fx.cut = gainNode(1); fx.dry = gainNode(1); fx.over = gainNode(1); fx.verb = gainNode(0); fx.gate = gainNode(1); fx.hush = gainNode(1);
@@ -268,9 +271,9 @@ function setupFx() {
   fx.delay = ctx.createDelay(2); fx.send = gainNode(1); fx.back = gainNode(0); fx.wet = gainNode(0); const soft = filterNode('lowpass', 3600, 0.7), thin = filterNode('highpass', 140, 0.7);
   fx.cut.connect(fx.send).connect(fx.delay).connect(soft).connect(thin).connect(fx.wet).connect(fx.gate); thin.connect(fx.back).connect(fx.delay); fx.delay.delayTime.value = 60 / S.bpm * ECHO;
   const len = ctx.sampleRate * 2; fx.noise = ctx.createBuffer(1, len, ctx.sampleRate); const d = fx.noise.getChannelData(0); for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-  if (ctx.audioWorklet) ctx.audioWorklet.addModule('fx-worklet.js?v=4').then(() => {
+  if (ctx.audioWorklet) ctx.audioWorklet.addModule('fx-worklet.js?v=5').then(() => {
     fx.grab = new AudioWorkletNode(ctx, 'mug-grab', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] }); fx.cut.connect(fx.grab).connect(fx.gate);
-    fx.grab.port.onmessage = e => { if (!fx.mode) return; if (e.data.lag != null) { fx.lag = e.data.lag; fx.at = e.data.now - fx.lag; tell('scratch', fx.lag); } if (e.data.steady != null) land(e.data.steady, e.data.samples); };
+    fx.grab.port.onmessage = e => { if (e.data.rub != null) { tell('scratch', e.data.rub); return; } if (!fx.mode) return; if (e.data.caught) { caughtUp(); return; } if (e.data.lag != null) { fx.lag = e.data.lag; fx.at = e.data.now - fx.lag; } if (e.data.steady != null) land(e.data.steady, e.data.samples); };
   }).catch(e => console.warn('grab', e));
 }
 function crash(t, vol) { const n = ctx.createBufferSource(), f = filterNode('highpass', 4500, 0.7), g = gainNode(0); n.buffer = fx.noise; g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + 1.6); n.connect(f).connect(g).connect(fx.over); n.start(t); n.stop(t + 1.7); n.onended = () => g.disconnect(); }
@@ -285,7 +288,9 @@ function endDive(t, splash) {
   if (!fx.dive) return; fx.dive = null; fx.sea.frequency.cancelScheduledValues(t); fx.sea.frequency.setTargetAtTime(20000, t, splash ? 0.012 : 0.05); fx.sea.Q.setTargetAtTime(0.7, t, 0.02); fx.verb.gain.setTargetAtTime(0, t, 0.08);
   if (splash) crash(t, 0.24); visual(t, () => glow('dive', false));
 }
-function endDrums(t) { if (!fx.drums) return; fx.drums = null; for (const s of strips.values()) { s.solo.gain.cancelScheduledValues(t); s.solo.gain.setTargetAtTime(1, t, 0.004); } visual(t, () => glow('drums', false)); }
+// 「ドラムだけ」とスクラッチの間は、メロディとベース（と、足した声）を消す
+function soloNow(t, tc) { const only = fx.drums || fx.rub; for (const r of S.rows) { const p = strip(r).solo.gain; p.cancelScheduledValues(t); p.setTargetAtTime(only && (isTone(r) || (!INFO[r.id] && r.snd.card)) ? 0 : 1, t, tc); } }
+function endDrums(t) { if (!fx.drums) return; fx.drums = null; soloNow(t, 0.004); visual(t, () => glow('drums', false)); }
 function endEcho(t) { if (!fx.echo) return; fx.echo = null; fx.dry.gain.cancelScheduledValues(t); fx.dry.gain.setTargetAtTime(dryLevel(), t, 0.003); fx.wet.gain.setTargetAtTime(0, t, 0.3); fx.back.gain.setTargetAtTime(0, t + 1, 0.02); fx.send.gain.setTargetAtTime(1, t + 1, 0.01); visual(t, () => glow('echo', false)); }
 function barHead(t) { if (fx.rise && fx.rise.release) endRise(t, true); if (fx.dive && fx.dive.release) endDive(t, true); }
 function fxStep(t, sd) {
@@ -307,32 +312,52 @@ function fxDown(id) {
     if (fx.rise) { fx.rise.release = false; openGate(t); return; }
     const src = ctx.createBufferSource(), band = filterNode('bandpass', 500, 0.8), gain = gainNode(0); src.buffer = fx.noise; src.loop = true; src.connect(band).connect(gain).connect(fx.over); src.start(); gain.gain.setTargetAtTime(0.03, t, 0.05); src.onended = () => gain.disconnect(); fx.rise = { src, band, gain, n: 0, release: false };
   }
-  if (id === 'drums') { fx.drums = { release: false }; for (const r of S.rows) if (isTone(r) || (!INFO[r.id] && r.snd.card)) { const g = strip(r).solo.gain; g.cancelScheduledValues(t); g.setTargetAtTime(0, t, 0.012); } }
+  if (id === 'drums') { fx.drums = { release: false }; soloNow(t, 0.012); }
   if (id === 'echo') { fx.echo = { release: false, n: 0 }; for (const [p, v] of [[fx.send, 0], [fx.back, 0.76], [fx.wet, 1.1]]) glide(p.gain, v, 0.004); glide(fx.dry.gain, 0, 0.006); }
   if (id === 'wobble') { fx.wob = { i: 0 }; glide(fx.lp.frequency, 600, 0.02); fx.lp.Q.setTargetAtTime(8, t, 0.02); }
-  if (DECK.includes(id)) { if (!fx.grab) { toast('このエフェクトは、このiPhoneでは使えませんでした'); return; } const h = heard(t); fx.grab.port.postMessage({ m: id, beat, phase: h ? h.pos % 4 / 4 : 0, room: line.length ? Math.max(0, t - line[0].t) : 0 }); fx.mode = id; fx.lag = 0; fx.at = 0; glide(fx.dry.gain, 0, 0.003); }
+  if (id === 'tape') { endTape(); fx.tape = { grab: false }; }
+  if (id === 'stutter') { endTape(); grab(id); }
+  if (id === 'scratch' && canGrab()) { endTape(); if (fx.mode) landed(); fx.rub = true; fx.side = 0; soloNow(t, 0.004); glide(fx.dry.gain, dryLevel(), 0.003); grabMsg(id); }      // 曲は裏で進めたまま、ビートの上でこする
 }
-// v：上下に動かした量は0〜1、ちぢめるは0〜4、スクラッチは左右の動き（画面の点）
+const canGrab = () => { if (!fx.grab) toast('このエフェクトは、このiPhoneでは使えませんでした'); return !!fx.grab; };
+function grabMsg(id, o) { const t = ctx.currentTime, h = heard(t); fx.grab.port.postMessage({ m: id, beat: 60 / S.bpm, phase: h ? h.pos % 8 / 4 : 0, room: line.length ? Math.max(0, t - line[0].t) : 0, ...o }); }
+function grab(id, o) { if (!canGrab()) return false; grabMsg(id, o); fx.mode = id; fx.lag = 0; fx.at = 0; glide(fx.dry.gain, 0, 0.003); return true; }
+// 早回し：曲の進みと、鳴っている音の高さを、いっしょに速くする
+function setFast(f) {
+  if (Math.abs(f - fx.fast) < 0.004 && f !== 1 || f === fx.fast) return; const t = ctx.currentTime; for (const k in lastCard) if (lastCard[k].hold) lastCard[k].hold();
+  fx.fast = f; for (const v of voices) { const p = v.s.playbackRate; p.cancelScheduledValues(t); p.setTargetAtTime(v.rate * f, t, 0.02); }
+}
+// テープを動かす：1倍より速ければ曲そのものを速く、遅ければ覚えた音のほうで動かす
+function moveTape(speed) {
+  const T = fx.tape; if (!T) return; T.speed = speed;
+  if (T.grab) fx.grab.port.postMessage({ m: 'set', mode: 'tape', speed }); else if (speed < 1) { setFast(1); if (T.no) return; T.grab = grab('tape', { speed }); T.no = !T.grab; } else if (!fx.mode) setFast(speed);
+}
+// 遅らせたあとの早回しで、いまに追いついた：ここからは曲そのものを速くする
+function caughtUp() { const T = fx.tape, t = ctx.currentTime; if (!T || !T.grab || fx.mode !== 'tape') return; T.grab = false; landed(); fx.grab.port.postMessage({ m: 'off', at: t + 0.01, cut: 0 }); glideOpen(t + 0.01); setFast(Math.max(1, T.speed)); }
+const glideOpen = at => { const d = fx.dry.gain, now = ctx.currentTime; d.cancelScheduledValues(now); d.setValueAtTime(0, now); d.setValueAtTime(0, at); d.linearRampToValueAtTime(dryLevel(), at + 0.004); };
+function endTape() { fx.tape = null; setFast(1); }
+// v：上下に動かした量は0〜1、ちぢめるは0〜4、テープは-1〜1、スクラッチは左右の動き（画面の点）
 function fxMove(id, v) {
   const t = ctx.currentTime, send = o => { if (fx.grab) fx.grab.port.postMessage({ m: 'set', mode: id, ...o }); };
   if (id === 'dive' && fx.dive) { fx.sea.frequency.setTargetAtTime(2200 * Math.pow(2, -v * 3.6), t, 0.04); fx.verb.gain.setTargetAtTime(0.15 + v * 0.6, t, 0.05); }
-  if (id === 'tape') send({ speed: tapeSpeed(v) });
+  if (id === 'tape') moveTape(tapeSpeed(v));
   if (id === 'stutter') send({ div: DIV[v] });
-  if (id === 'scratch') { /* 最初に動かした向きが「戻る」 */ if (!fx.dragged && Math.abs(v) > 6) { fx.dragged = true; fx.side = Math.sign(v); } if (fx.dragged) send({ sec: -v * fx.side * 0.006 }); }
+  if (id === 'scratch' && fx.rub) { if (!fx.side && Math.abs(v) > 6) fx.side = Math.sign(v); if (fx.side) send({ sec: v * fx.side * 0.006 }); }      // 最初に動かした向きが、音の進む向き
   if (id === 'wobble' && fx.wob) fx.wob.i = Math.round(v * 4);
 }
 function fxUp(id) {
   const t = ctx.currentTime, late = (o, end) => { if (!o) return; if (playing) { o.release = true; glow(id, true); } else end(t); };
   if (id === 'dive') late(fx.dive, x => endDive(x, false)); if (id === 'rise') late(fx.rise, x => endRise(x, false)); if (id === 'drums') late(fx.drums, endDrums); if (id === 'echo') late(fx.echo, endEcho);
   if (id === 'wobble') { fx.wob = null; glide(fx.lp.frequency, 20000, 0.02); fx.lp.Q.setTargetAtTime(0.7, t, 0.02); }
-  if (DECK.includes(id) && fx.mode === id) { fx.grab.port.postMessage({ m: 'back', mode: id, v: id === 'scratch' ? fx.flick : 1 }); fx.dragged = false; fx.side = 0; }
+  if (id === 'stutter' && fx.mode === id) fx.grab.port.postMessage({ m: 'back', mode: id });
+  if (id === 'tape' && fx.tape) { if (fx.tape.grab && fx.mode === id) fx.grab.port.postMessage({ m: 'back', mode: id }); endTape(); }
+  if (id === 'scratch' && fx.rub) { fx.rub = false; fx.grab.port.postMessage({ m: 'back', mode: id }); soloNow(t, 0.004); if (t < fx.landAt) glideOpen(fx.landAt); else glide(fx.dry.gain, dryLevel(), 0.003); }      // 慣性なし：すぐ元の曲へ
 }
 const letGo = () => { for (const up of [...fx.held.values()]) up(); };
-const landed = () => { fx.mode = null; fx.lag = 0; const f = fx.onLand; fx.onLand = null; if (f) f(); };
+const landed = () => { fx.mode = null; fx.lag = 0; };
 // 曲の進みごと動かしたあと：いま聞こえている場所（L秒前）から、曲を続ける
 function land(L, samples) {
-  const now = ctx.currentTime, d = fx.dry.gain, open = at => { d.cancelScheduledValues(now); d.setValueAtTime(0, now); d.setValueAtTime(0, at); d.linearRampToValueAtTime(dryLevel(), at + 0.004); };
-  landed(); if (!playing) return; if (L < 0.03) { if (now < fx.landAt) { open(fx.landAt); return; } fx.grab.port.postMessage({ m: 'off', at: now + 0.01, cut: 0 }); open(now + 0.01); return; }
+  const now = ctx.currentTime, open = glideOpen; landed(); if (!playing) return; if (L < 0.03) { if (now < fx.landAt) { open(fx.landAt); return; } fx.grab.port.postMessage({ m: 'off', at: now + 0.01, cut: 0 }); open(now + 0.01); return; }
   const want = now + 0.1 - L, i = line.findIndex(e => e.t > want), E = i < 0 ? { t: nextT, step, bar, sd: 15 / S.bpm } : line[i], at = E.t + L, end = Math.max(now, E.t);
   for (const v of voices) { if (v.t == null) continue; try { if (v.t >= E.t - 0.001) v.s.stop(v.t); else { v.g.gain.cancelScheduledValues(end); v.g.gain.setTargetAtTime(0, end, 0.004); v.s.stop(end + 0.03); } } catch (e) {} }      // 先に進んでいた分の音は止める
   if (i >= 0) line.splice(i); for (const e of line) e.t += L; vis.length = 0; lastCard = {}; step = E.step; bar = E.bar; nextT = at; fx.landAt = at;
@@ -349,7 +374,7 @@ function carry(E, t) {
   }
 }
 function stopFx() {
-  const t = ctx.currentTime; endRise(t, false); endDive(t, false); openGate(t); endDrums(t); endEcho(t); if (fx.mode && fx.grab) fx.grab.port.postMessage({ m: 'stop' }); landed(); fx.landAt = 0; glide(fx.dry.gain, 1, 0.01);
+  const t = ctx.currentTime; endRise(t, false); endDive(t, false); openGate(t); endDrums(t); endEcho(t); if ((fx.mode || fx.rub) && fx.grab) fx.grab.port.postMessage({ m: 'stop' }); landed(); fx.rub = false; soloNow(t, 0.004); endTape(); fx.landAt = 0; glide(fx.dry.gain, 1, 0.01);
   for (const id of ['rise', 'dive', 'drums', 'echo']) glow(id, false);
 }
 
@@ -492,8 +517,13 @@ function fxView(view, t, q) {
   view.className = 'hv on ' + t.way; view.style.setProperty('--x', q.x0 - b.left + 'px');
   if (t.way === 'push') { const tall = { rise: i => 20 + i * 5, drums: () => 60, echo: i => 95 * Math.pow(0.84, i) }[t.id]; html += `<div class="bars">${Array.from({ length: 16 }, (_, i) => `<i style="height:${tall(i)}%"></i>`).join('')}</div>`; set = v => view.querySelectorAll('.bars i').forEach((x, i) => x.classList.toggle('on', t.id === 'rise' ? i < v * 16 : i === v)); }
   if (t.way === 'step') { html += '<div class="steps"><i>長い</i><i></i><i>ふつう</i><i></i><i>細かい</i></div>'; set = v => view.querySelectorAll('.steps i').forEach((x, i) => x.classList.toggle('on', i === v)); }
-  if (t.way === 'down' || t.way === 'up') { const up = t.way === 'up', y = q.y0 - b.top; if (t.id === 'tape') html += `<i class="mk" style="top:${y + q.range * 0.52}px">― 止まる</i>`; html += `<div class="rail ${t.id}" style="top:${up ? y - q.range : y}px;height:${q.range}px"></div><div class="knob"></div><b class="num"></b>`; set = v => { view.querySelector('.knob').style.top = y + (up ? -v : v) * q.range + 'px'; view.querySelector('.num').textContent = up ? WOBSAY[Math.round(v * 4)] : t.id === 'dive' ? '深さ ' + pc(v) : tapeSpeed(v) > 0 ? '速さ ' + pc(tapeSpeed(v)) : tapeSpeed(v) ? '逆回転' : '止まった'; }; }
-  if (t.way === 'rub') { html += '<svg class="dial" viewBox="-80 -80 160 160"><g class="disc"><circle r="76" fill="#0d0f18" stroke="#46598f" stroke-width="2"/><circle r="62" fill="none" stroke="#2c3866" stroke-width="2"/><circle r="50" fill="none" stroke="#2c3866" stroke-width="2"/><circle r="38" fill="none" stroke="#2c3866" stroke-width="2"/><circle r="24" fill="#ffd84d"/><circle r="4" fill="#0d0f18"/><path d="M0 -70V-30" stroke="#ffd84d" stroke-width="5" stroke-linecap="round"/></g></svg>'; set = v => view.querySelector('.disc').setAttribute('transform', `rotate(${(fx.side > 0 ? 200 : -200) * v})`); }      // 曲が戻った秒数だけ回る
+  if (t.way === 'down' || t.way === 'up') { const up = t.way === 'up', y = q.y0 - b.top; html += `<div class="rail" style="top:${up ? y - q.range : y}px;height:${q.range}px"></div><div class="knob"></div><b class="num"></b>`; set = v => { view.querySelector('.knob').style.top = y + (up ? -v : v) * q.range + 'px'; view.querySelector('.num').textContent = up ? WOBSAY[Math.round(v * 4)] : '深さ ' + pc(v); }; }
+  if (t.way === 'shuttle') {
+    const x = q.x0 - b.left, L = q.left, R = q.right, w = L + R, at = p => (p < 0 ? L + p * L : L + p * R) / w * 100; html += `<div class="track" style="left:${x - L}px;width:${w}px;background:linear-gradient(90deg,#ff9f43 ${at(-0.72)}%,#2c3866 ${at(-0.58)}%,#2c3866 ${at(-0.46)}%,#5b8cff ${at(-0.1)}%,#8fb0ff ${at(0.05)}%,#3dd68c)"></div>`;
+    html += [[-0.97, '逆回転'], [-0.525, '止まる'], [0, 'ふつう'], [0.95, '早回し']].map(([p, n]) => `<i class="mk" style="left:${x + p * (p < 0 ? L : R)}px">${n}</i>`).join('') + '<div class="knob"></div><b class="num"></b>';
+    set = v => { const k = tapeSpeed(v); view.querySelector('.knob').style.left = x + v * (v < 0 ? L : R) + 'px'; view.querySelector('.num').textContent = k > 1.02 ? '早回し ' + k.toFixed(1) + '倍' : k > 0.98 ? '' : k > 0 ? '速さ ' + pc(k) : k ? '逆回転' : '止まった'; };
+  }
+  if (t.way === 'rub') { html += '<svg class="dial" viewBox="-80 -80 160 160"><g class="disc"><circle r="76" fill="#0d0f18" stroke="#46598f" stroke-width="2"/><circle r="62" fill="none" stroke="#2c3866" stroke-width="2"/><circle r="50" fill="none" stroke="#2c3866" stroke-width="2"/><circle r="38" fill="none" stroke="#2c3866" stroke-width="2"/><circle r="24" fill="#ffd84d"/><circle r="4" fill="#0d0f18"/><path d="M0 -70V-30" stroke="#ffd84d" stroke-width="5" stroke-linecap="round"/></g></svg>'; set = v => view.querySelector('.disc').setAttribute('transform', `rotate(${(fx.side < 0 ? -360 : 360) * v})`); }      // こすった秒数だけ、指と同じ向きに回る
   view.innerHTML = html; tell = (id, v) => { if (id === t.id) set(v); }; set(q.v);
 }
 function fxPads(box) {
@@ -503,19 +533,18 @@ function fxPads(box) {
     const close = () => { const i = open.findIndex(o => o[1] === q); if (i >= 0) open.splice(i, 1); if (open.length) fxView(view, ...open[open.length - 1]); else { view.className = 'hv'; tell = () => {}; } };
     const up = () => {
       if (id == null) return; id = null; el.classList.remove('held'); fx.held.delete(t.id);
-      if (t.way === 'rub') { const n = performance.now(), l = q.past.filter(x => n - x[0] < 90), a = l[0], z = l[l.length - 1]; const sp = l.length > 1 && z[0] - a[0] > 8 && n - z[0] < 60 ? (z[1] - a[1]) / (z[0] - a[0]) * 6 : 0; fx.flick = fx.dragged && Math.abs(sp) > 5 ? clamp(-sp * fx.side, -9, 5) : 0; }      // 離す直前の指の勢い（はじいたときだけ。マイナス＝戻る）
-      fxUp(t.id); if (t.way === 'rub' && fx.mode === 'scratch' && fx.flick) fx.onLand = close; else close();                              // はじいたときは、回り終わるまでレコードを見せる
+      fxUp(t.id); close();
     };
     const put = v => { q.v = v; fxMove(t.id, v); if (t.way !== 'rub') tell(t.id, v); };
     const zone = e => { const b = box.getBoundingClientRect(); return clamp(Math.floor((e.clientX - b.left) / b.width * 5), 0, 4); };
     el.addEventListener('pointerdown', e => {
       e.preventDefault(); if (id != null || rec) return; id = e.pointerId; try { el.setPointerCapture(id); } catch (_) {} el.classList.add('held'); fx.held.set(t.id, up); resume(); fxDown(t.id); const b = box.getBoundingClientRect();
-      q = { x0: e.clientX, y0: e.clientY, range: t.way === 'up' ? clamp(e.clientY - b.top - 14, 60, 110) : clamp(innerHeight - e.clientY - (t.id === 'tape' ? 36 : 18), 60, 130), v: 0, past: [[performance.now(), e.clientX]] }; open.push([t, q]); fxView(view, t, q); if (t.way === 'step') put(zone(e));
+      q = { x0: e.clientX, y0: e.clientY, range: t.way === 'up' ? clamp(e.clientY - b.top - 14, 60, 110) : clamp(innerHeight - e.clientY - 18, 60, 130), left: clamp(e.clientX - b.left - 20, 70, 130), right: clamp(b.right - e.clientX - 26, 70, 200), v: 0 }; open.push([t, q]); fxView(view, t, q); if (t.way === 'step') put(zone(e));
     });
     el.addEventListener('pointermove', e => {
       if (e.pointerId !== id) return;
       if (t.way === 'down') put(clamp((e.clientY - q.y0 - 5) / q.range, 0, 1)); if (t.way === 'up') put(clamp((q.y0 - e.clientY - 5) / q.range, 0, 1)); if (t.way === 'step' && zone(e) !== q.v) put(zone(e));
-      if (t.way === 'rub') { q.past.push([performance.now(), e.clientX]); if (q.past.length > 12) q.past.shift(); put(e.clientX - q.x0); }
+      if (t.way === 'shuttle') { const dx = e.clientX - q.x0; put(dx > 6 ? Math.min(1, (dx - 6) / (q.right - 6)) : dx < -6 ? Math.max(-1, (dx + 6) / (q.left - 6)) : 0); } if (t.way === 'rub') put(e.clientX - q.x0);
     });
     ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(v => el.addEventListener(v, e => { if (e.pointerId === id) up(); })); box.appendChild(el);
   }
