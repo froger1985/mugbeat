@@ -27,7 +27,7 @@ const isCut = r => !!(r.snd.card && r.snd.cut), countOf = r => { const c = SND.c
 // 行のマス目を、音の種類に合わせる（ふつうの行 ↔ きざんだ行）。前のマス目は覚えておいて戻す
 function fitCells(r, snd) { if (!r.cells || !!snd.cut === isCut(r)) return; if (snd.cut) { r.was = r.cells; r.cells = cutCells(snd); } else { r.cells = r.was || [...'X...............']; delete r.was; } }
 // 行の音を用意する。ロボは、その曲の和音に合わせて作る
-const loadSnd = (snd, id, ch = S.ch) => snd.card && snd.fx === 'robo' ? SND.robo(snd.card, id === 'lead' || id === 'bass' ? id : ch) : shaped(snd) && SND.cards.has(snd.card) ? Promise.resolve(SND.shape(SND.cards.get(snd.card), snd.fx)) : SND.load(snd);
+const loadSnd = (snd, id, ch = S.ch) => snd.card && snd.fx === 'robo' ? SND.robo(snd.card, id === 'lead' || id === 'bass' ? id : ch) : shaped(snd) && SND.cards.has(snd.card) ? Promise.resolve(SND.shape(SND.cards.get(snd.card), snd.fx)) : SND.cards.has(snd.card) && (id === 'lead' || id === 'bass') ? Promise.resolve(SND.ring(SND.cards.get(snd.card), id === 'bass')) : SND.load(snd);
 const remember = () => { past.push(JSON.stringify(S)); if (past.length > 100) past.shift(); };
 const own = id => ({ lead: { song: id, c: 'lead' }, bass: { song: id, c: 'bass' }, kick: { song: id, c: 'K' }, snare: { song: id, c: 'S' }, hat: { song: id, c: 'H' } });
 
@@ -182,8 +182,8 @@ function playTone(r, m, v, t, dur, vel = 1, chord = null, gone = 0) {      // go
   if (d.card) {
     const c = SND.cards.get(d.card); if (!c) return null; const x = d.fx === 'robo' && SND.roboTone(c.id, low, m);
     if (x) return fire(x.sus.buffer, to, t, x.gain * (low ? 1.5 : 1) * vel, { rate: Math.pow(2, (m - x.m) / 12), loop: [x.sus.loopStart, x.sus.loopEnd], dur, rel: 0.2, ...mid(Math.pow(2, (m - x.m) / 12), [x.sus.loopStart, x.sus.loopEnd]) });
-    const u = SND.sustainOf(c), tune = SND.tuneOf(c, low), rate = Math.pow(2, (m - (low ? 36 : 72) + (tune == null ? (low ? -12 : 0) : tune)) / 12);
-    return fire(u.buffer, to, t, c.toneGain * (low ? 1.5 : 1) * vel, { rate, loop: [u.loopStart, u.loopEnd], dur, rel: 0.25, ...mid(rate, [u.loopStart, u.loopEnd]) });
+    const { sus: u, gain } = SND.ring(c, low), rate = Math.pow(2, (m - (low ? 36 : 72)) / 12);
+    return fire(u.buffer, to, t, gain * (low ? 1.5 : 1) * vel, { rate, loop: [u.loopStart, u.loopEnd], dur, rel: 0.25, ...mid(rate, [u.loopStart, u.loopEnd]) });
   }
   const s = SND.songs.get(d.song); if (!s) return null; const g = kit(d.song), rel = (low ? g.bi : g.li)[1].r || 0.08, gain = GAINS[d.song][r.id] * vel;
   const hs = all.map(([n, a]) => { const [b, rate] = toneBuf(s[r.id], n, v); return b && fire(b, to, t, gain * a, { rate, dur, rel, ...mid(rate) }); }).filter(Boolean);
@@ -690,7 +690,7 @@ async function growFrom(c) {
 async function growNext() {
   if (rec) return; setTap(false); remember();
   if (S.grow === GROW.length) { delete S.grow; drawAll(); toast('できた！ 下のボタンも、ぜんぶ使えます', 2400); return; }
-  const g = GROW[S.grow], r = row(g.id), c = SND.cards.get(row('hat').snd.card); S.grow++; r.snd = voice(c.id, g.fx); if (isTone(r)) { SND.sustainOf(c); SND.tuneOf(c, g.id === 'bass'); } else await loadSnd(r.snd, g.id);
+  const g = GROW[S.grow], r = row(g.id), c = SND.cards.get(row('hat').snd.card); S.grow++; r.snd = voice(c.id, g.fx); await loadSnd(r.snd, g.id);
   Object.assign(r, typeOf(g, 0)); selected = g.id; drawAll(); const el = document.querySelector(`.r[data-id=${g.id}]`); if (el) el.classList.add('born'); if (!playing) play();
 }
 // この段だけ、べつの音に替える（低くする・短くするなどの加工は同じ）

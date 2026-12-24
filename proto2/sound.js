@@ -139,13 +139,23 @@ function sustainOf(card) {
   return card.sus;
 }
 
-// 録った音の高さを「ド」にそろえる：半音の数。はっきりしない音は null
-function tuneOf(card, low) {
-  if (!card.pitch) return null;
-  const goal = low ? 130.813 : 523.251, min = low ? -42 : -30, x = 12 * Math.log2(261.626 / card.pitch);
-  let t = x - 12 * Math.round(x / 12); t += 12 * Math.round((12 * Math.log2(goal / card.pitch) - t) / 12);
-  while (t < min) t += 12; while (t > 12) t -= 12;
-  return t;
+// ===================== 録った音を、メロディとベースにする =====================
+// 録った音を「ド」の高さまで上げ下げして、その高さで響く筒に通す（はじいた弦のように、音程がはっきりする）
+// 混ぜるもの：筒の響き（主役）＋ 高さを直した元の音 ＋ たたいた瞬間の音（何を録ったかがわかるように）
+function ring(c, low) {
+  c.rings = c.rings || {}; const key = low ? 'bass' : 'lead'; if (c.rings[key]) return c.rings[key];
+  const d = c.data, sr = c.sr, goal = low ? 130.813 : 523.251, clear = !!c.pitch, rate = goal / (c.pitch || strongest(d, sr)), N = Math.floor(sr * (low ? 1.4 : 1.1));
+  const read = p => { const k = Math.floor(p), r = p - k; return k + 1 < d.length ? d[k] * (1 - r) + d[k + 1] * r : 0; }, headRate = Math.min(2, Math.max(0.5, rate));
+  const P = sr / goal - 0.5, I = Math.floor(P), r = P - I, keep = Math.pow(0.001, 1 / (goal * (low ? 1.5 : 1.1))), soft = 1 - Math.exp(-2 * Math.PI * goal / sr);      // 筒の長さと、響きの残り方
+  const tube = new Float32Array(N), body = new Float32Array(N), head = new Float32Array(N), out = new Float32Array(N); let last = 0, s1 = 0, s2 = 0, a = 1e-9, b = 1e-9, h = 1e-9, pk = 1e-9;
+  for (let i = 0; i < N; i++) {
+    const t = i / sr, x = read(i * rate), at = k => i >= k ? tube[i - k] : 0, v = at(I) * (1 - r) + at(I + 1) * r; s1 += (x - s1) * soft; s2 += (s1 - s2) * soft;                              // 高さのない音は、丸めてから入れる
+    tube[i] = (clear ? x : s2) * Math.exp(-t / (low ? 0.05 : 0.03)) + keep * (v + last) / 2; last = v; body[i] = x * Math.exp(-t / 0.35); head[i] = read(i * headRate) * Math.exp(-t / 0.02);
+    a = Math.max(a, Math.abs(tube[i])); b = Math.max(b, Math.abs(body[i])); h = Math.max(h, Math.abs(head[i]));
+  }
+  for (let i = 0; i < N; i++) { const u = tube[i] / a + body[i] / b * (clear ? 0.3 : 0.05) + head[i] / h * 0.22; out[i] = low ? Math.tanh(u * 1.8) : u; pk = Math.max(pk, Math.abs(out[i])); }      // ベースは少しつぶして、iPhoneのスピーカーでも聞こえるように
+  for (let i = 0; i < N; i++) out[i] *= 0.9 / pk * Math.min(1, (N - i) / (sr * 0.05));
+  const buffer = mono(N, sr); buffer.copyToChannel(out, 0); return c.rings[key] = { sus: sustainOf({ buffer }), gain: Math.min(0.6, (low ? 0.095 : 0.085) / levelOf(out, sr)) };
 }
 // 行の中でちょうどいい大きさにする：いちばん大きい所の強さで見る
 function levelOf(data, sr) {
@@ -156,7 +166,7 @@ function addCard(data, sr, saved) {
   const buffer = mono(data.length, sr); buffer.copyToChannel(data, 0);
   const a = analyze(data, sr), num = saved ? saved.num : ++count; count = Math.max(count, num);
   const c = { id: saved ? saved.id : 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), num, name: '音' + num, inst: a.inst, freq: a.freq, pitch: detectPitch(data, sr), buffer, data, sr, created: saved ? saved.created : Date.now() };
-  const lv = levelOf(data, sr); c.hitGain = Math.min(0.62, 0.17 / lv); c.toneGain = Math.min(0.4, 0.075 / lv);
+  const lv = levelOf(data, sr); c.hitGain = Math.min(0.62, 0.17 / lv);
   cards.set(c.id, c); return c;
 }
 // ===================== 声の加工：きざむ =====================
@@ -248,5 +258,5 @@ async function restore() {
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
   } catch (e) { console.warn('load failed', e); }
 }
-window.SND = { start, low, songs, percs, load, loadSong, forget, cards, addCard, save, drop, restore, trimAndNormalize, sustainOf, tuneOf, pieces, shape, robo, roboChord, roboTone, keepRobo, set onError(f) { onError = f; } };
+window.SND = { start, low, songs, percs, load, loadSong, forget, cards, addCard, save, drop, restore, trimAndNormalize, ring, pieces, shape, robo, roboChord, roboTone, keepRobo, set onError(f) { onError = f; } };
 })();
