@@ -65,14 +65,14 @@
 <div id="start"><p>新しい5曲の聞き比べ</p><button id="go">タップしてはじめる</button><p>音が出ないときは、<br>マナーモードを切ってね</p></div>
 <div id="toast"></div>
 
-<script src="../songs/dsp.js?v=4"></script>
-<script src="../songs/simple.js?v=4"></script>
-<script src="../songs/kits.js?v=4"></script>
-<script src="../songs/gains.js?v=4"></script>
+<script src="../songs/dsp.js?v=5"></script>
+<script src="../songs/simple.js?v=5"></script>
+<script src="../songs/kits.js?v=5"></script>
+<script src="../songs/gains.js?v=5"></script>
 <script>
 (() => {
 'use strict';
-const V = '?v=4', $ = id => document.getElementById(id), clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const V = '?v=5', $ = id => document.getElementById(id), clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const { fit, under, read, strong, deg, undeg } = SIMPLEKIT, SONGS = KITS.filter(k => k.fresh);
 const KANA = ['ド', 'レ', 'ミ', 'ファ', 'ソ', 'ラ', 'シ'], VEL = { X: 1, x: 0.42, H: 0.9, h: 0.45, O: 0.8 }, WEAK = 'xh', NEXT = { kick: '.Xx', snare: '.Xx', hat: '.HOh' };
 const TRACKS = [['lead', 'メロディ', '#ff7eb6'], ['bass', 'ベース', '#a970ff'], ['kick', 'キック', '#ff9f43'], ['snare', 'スネア', '#ffd84d'], ['hat', 'ハイハット', '#4cc9f0']], tone = k => k === 'lead' || k === 'bass';

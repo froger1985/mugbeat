@@ -12,7 +12,7 @@ const NEXT = { hat: ['.', 'H', 'O', 'h'], other: ['.', 'X', 'x'] };
 const kit = id => KITS.find(k => k.id === id);
 
 // ===================== いまの曲（もどせるもの全部） =====================
-let S = null;                       // { song, bpm, ch（4小節分のコード）, rows: [{ id, notes または cells, snd, on, x, y, vol }] }
+let S = null;                       // { song, blank, bpm, ch（4小節分のコード）, sw, duck, wide, thick, fill（ノリ）, rows: [{ id, notes または cells, snd, on, x, y, vol }] }
 let selected = 'lead', fxMode = false, tapMode = false, playing = false, pending = null;
 const past = [];
 const row = id => S.rows.find(r => r.id === id), isTone = r => r.id === 'lead' || r.id === 'bass';
@@ -30,25 +30,31 @@ function songRows(id) {
   return ROWS.map(k => ({ id: k, on: true, x: 1, y: 0, vol: 1, snd: o[k], ...(k === 'lead' || k === 'bass' ? { notes: read(g[k]) } : { cells: [...g[k]] }) }));
 }
 // 曲を替える：5行は新しい曲に。録った音に替えてある行は、音はそのままでリズムだけ新しくする。足した行は残す
-function applySong(id) {
+// 曲のノリ：はね・うねり・広さ・ハモり・おかず。まっさらは、花火の音を使ってからっぽから始める
+const BLANK = { song: 'hanabi', bpm: 120, ch: ['Am', 'F', 'C', 'G'], sw: 0, duck: 0.5, thick: 0, fill: false };
+const wideOf = g => clamp((g.room - 0.35) / 5.15 * 0.5 + g.send / 0.9 * 0.5, 0.02, 0.98);
+function origin(id, blank) { const g = kit(id); return { bpm: g.bpm, ch: [...g.ch], sw: g.sw || 0, duck: g.duck || 0, wide: wideOf(g), thick: g.thick || 0, fill: !!g.fill, ...(blank ? { ...BLANK, ch: [...BLANK.ch] } : {}) }; }
+const songName = () => pending ? (pending.blank ? 'まっさら' : kit(pending.id).name) : S.blank ? 'まっさら' : kit(S.song).name;
+function applySong(id, blank = false) {
+  if (blank) { S = { song: id, blank, ...origin(id, true), rows: songRows(id).map(r => ({ ...r, ...(r.notes ? { notes: [] } : { cells: Array(16).fill('.') }) })) }; return; }
   const old = S ? S.rows : [], rows = songRows(id);
   rows.forEach(r => { const o = old.find(x => x.id === r.id); if (o && (o.snd.card || o.snd.perc)) { r.snd = o.snd; r.vol = o.vol; r.x = o.x; r.y = o.y; } });
-  S = { song: id, bpm: kit(id).bpm, ch: [...kit(id).ch], rows: [...rows, ...old.filter(r => !INFO[r.id])] };
+  S = { song: id, blank, ...origin(id), rows: [...rows, ...old.filter(r => !INFO[r.id])] };
 }
-async function chooseSong(id) {
-  if (id === S.song && !pending) { toast('いま「' + kit(id).name + '」です'); return; }
-  $('songBtn').classList.add('wait'); $('songName').textContent = kit(id).name; pending = { id, ready: false };
+async function chooseSong(id, blank = false) {
+  if (id === S.song && !pending && !blank && !S.blank) { toast('いま「' + kit(id).name + '」です'); return; }
+  $('songBtn').classList.add('wait'); pending = { id, blank, ready: false }; $('songName').textContent = songName();
   const me = pending; await Promise.all([SND.loadSong(id), ...S.rows.filter(r => r.snd.fx).map(r => loadSnd(r.snd, r.id, kit(id).ch))]); if (pending !== me) return;
-  me.ready = true; if (!playing) commitSong(); else toast('次の小節から「' + kit(id).name + '」');
+  me.ready = true; if (!playing) commitSong(); else toast('次の小節から「' + songName() + '」');
 }
 function commitSong() {
-  const id = pending.id; pending = null; for (const k in lastCard) if (lastCard[k].robo) lastCard[k].off(playing ? nextT : ctx.currentTime, 0.04); remember(); closeChords(); applySong(id); $('songBtn').classList.remove('wait'); setupSong(); drawAll();
+  const { id, blank } = pending; pending = null; for (const k in lastCard) if (lastCard[k].robo) lastCard[k].off(playing ? nextT : ctx.currentTime, 0.04); remember(); closeChords(); if (blank) { for (const r of S.rows) if (!INFO[r.id]) strip(r).on.gain.setTargetAtTime(0, ctx.currentTime, 0.01); selected = 'lead'; } applySong(id, blank); $('songBtn').classList.remove('wait'); setupSong(); drawAll(); if (blank) toast('からっぽです。マスをタップしてね', 2000);
   SND.forget(new Set(S.rows.map(r => r.snd.song).filter(Boolean))); SND.keepRobo(new Set(S.rows.map(r => r.snd.card)));
 }
 async function undo() {
   if (pending) { pending = null; $('songBtn').classList.remove('wait'); drawTop(); toast('曲の切り替えをやめました'); return; }
   const s = past.pop(); if (!s) { toast('もどせる手はありません'); return; }
-  const next = JSON.parse(s), changed = next.song !== S.song; next.rows.forEach(r => { if (r.snd.card && !SND.cards.has(r.snd.card)) r.snd = own(next.song)[r.id] || { perc: 'rim' }; });
+  const next = JSON.parse(s), changed = next.song !== S.song || next.wide !== S.wide; next.rows.forEach(r => { if (r.snd.card && !SND.cards.has(r.snd.card)) r.snd = own(next.song)[r.id] || { perc: 'rim' }; });
   await Promise.all(next.rows.map(r => loadSnd(r.snd, r.id, next.ch))); S = next; if (!row(selected)) selected = 'lead'; if (chAt >= 0) chFrom = phraseNow(); rechord();
   if (changed) setupSong(); else setTempo(S.bpm); drawAll(); toast('ひとつ もどしました', 900);
 }
@@ -72,12 +78,18 @@ function setupAudio() {
   echoIn.connect(echo).connect(soft).connect(echoWet).connect(mix); soft.connect(echoFb).connect(echo); echoWet.connect(reverbIn);
   setupFx();
 }
-function setupSong() {
-  const g = kit(S.song), len = Math.floor(ctx.sampleRate * g.room), ir = ctx.createBuffer(2, len, ctx.sampleRate);
+// 広さ：曲のもとの位置（wideOf）では曲の作りのまま。左へ行くほど目の前に、右へ行くほど広く
+function space() {
+  const g = kit(S.song), d = g.dly || [3, 0, 0], w = S.wide, w0 = wideOf(g), low = w <= w0, p = low ? w / w0 : (w - w0) / (1 - w0), mid = (a, lo, hi) => low ? lo + (a - lo) * p : a + (Math.max(a, hi) - a) * p;
+  return { room: mid(g.room, 0.35, 5.5), send: mid(g.send, 0, 0.9), fb: mid(d[1], 0, 0.62), wet: mid(d[2], 0, 0.5), k: low ? p : 1 + 2.5 * p };
+}
+function setWide() { const sp = space(), t = ctx.currentTime; echoFb.gain.setTargetAtTime(sp.fb, t, 0.03); echoWet.gain.setTargetAtTime(sp.wet, t, 0.03); S.rows.forEach(applyRow); }
+function setupSong() { makeRoom(); setWide(); setTempo(S.bpm); }
+function makeRoom() {
+  const len = Math.floor(ctx.sampleRate * space().room), ir = ctx.createBuffer(2, len, ctx.sampleRate);
   for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); let z = 0; for (let i = 0; i < len; i++) { const x = i / len; z += ((Math.random() * 2 - 1) - z) * (0.75 - 0.5 * x); d[i] = z * Math.pow(1 - x, 2.6) * Math.min(1, i / 200); } }
   if (conv) { const o = conv; o.out.gain.setTargetAtTime(0, ctx.currentTime, 0.4); setTimeout(() => { reverbIn.disconnect(o.node); o.out.disconnect(); }, 2500); }
   const node = ctx.createConvolver(), out = gainNode(0.9); node.buffer = ir; reverbIn.connect(node).connect(out).connect(mix); conv = { node, out };
-  const dl = g.dly || [3, 0, 0]; echoFb.gain.value = dl[1]; echoWet.gain.value = dl[2]; setTempo(S.bpm); S.rows.forEach(applyRow);
 }
 function setTempo(v) { S.bpm = v; const d = (kit(S.song).dly || [3])[0]; if (echo) echo.delayTime.setTargetAtTime(d * 15 / v, ctx.currentTime, 0.05); }
 // 行ごとの道：こもり → 鳴らす/消す → キックに合わせて沈む → 全体へ。ひびき・やまびこへも分ける
@@ -95,14 +107,15 @@ function keepAlive(on) {
   if (still) return; still = ctx.createConstantSource(); still.offset.value = 1e-9; still.start(); for (const s of strips.values()) still.connect(s.in);
 }
 function applyRow(r) {
-  const s = strip(r), t = ctx.currentTime, g = kit(S.song), base = { lead: g.send, bass: 0, kick: 0.05, snare: 0.1, hat: 0.08 }[r.id];
+  const s = strip(r), t = ctx.currentTime, sp = space(), base = { lead: sp.send, bass: 0, kick: 0.05 * sp.k, snare: 0.1 * sp.k, hat: 0.08 * sp.k }[r.id];
+  if (r.id === 'lead' && S.thick && r.snd.song) SND.low(r.snd.song);
   s.in.gain.setTargetAtTime(r.vol, t, 0.02); s.on.gain.setTargetAtTime(r.on ? 1 : 0, t, 0.01);
   s.lp.frequency.setTargetAtTime(r.x > 0.97 ? 20000 : 140 * Math.pow(120, r.x), t, 0.02); s.lp.Q.setTargetAtTime(0.8 + (1 - r.x) * 3, t, 0.02);
-  s.send.gain.setTargetAtTime((base == null ? 0.15 : base) + (r.snd.fx ? 0.1 : 0) + r.y * 1.1, t, 0.03);
+  s.send.gain.setTargetAtTime((base == null ? 0.15 * sp.k : base) + (r.snd.fx ? 0.1 : 0) + r.y * 1.1, t, 0.03);
 }
 function duck(t) {
   const g = kit(S.song), rel = Math.min(0.3, 15 / S.bpm * 3.4);
-  for (const r of S.rows) { const a = { bass: 1, lead: 0.55, kick: 0, snare: 0, hat: 0 }[r.id], d = g.duck * (a == null ? (r.snd.fx ? 0.75 : r.snd.card ? 0.5 : 0) : a); if (!d) continue; const p = strip(r).duck.gain; p.cancelScheduledValues(t); p.setValueAtTime(1, t); p.linearRampToValueAtTime(1 - d, t + 0.004); p.linearRampToValueAtTime(1 - d * 0.35, t + rel * 0.45); p.linearRampToValueAtTime(1, t + rel); }
+  for (const r of S.rows) { const a = { bass: 1, lead: 0.55, kick: 0, snare: 0, hat: 0 }[r.id], d = S.duck * (a == null ? (r.snd.fx ? 0.75 : r.snd.card ? 0.5 : 0) : a); if (!d) continue; const p = strip(r).duck.gain; p.cancelScheduledValues(t); p.setValueAtTime(1, t); p.linearRampToValueAtTime(1 - d, t + 0.004); p.linearRampToValueAtTime(1 - d * 0.35, t + rel * 0.45); p.linearRampToValueAtTime(1, t + rel); }
 }
 
 // ===================== 1つの音を鳴らす =====================
@@ -144,15 +157,16 @@ function toneBuf(bank, m, v) {
   return best ? [bank[best], Math.pow(2, (m - parseInt(best, 10)) / 12)] : [null, 1];
 }
 function playTone(r, m, v, t, dur, vel = 1, chord = null) {
-  const to = strip(r).in, d = r.snd, low = r.id === 'bass';
+  const to = strip(r).in, d = r.snd, low = r.id === 'bass', all = [[m, 1]];
+  if (!low && S.thick && chord && (dur == null || dur > 7 / S.bpm)) for (const x of under(m, chord)) all.push([x, S.thick]);      // ハモり
+  if (d.card && all.length > 1) { const hs = all.map(([n, a]) => playTone(r, n, v, t, dur, vel * a)).filter(Boolean); return { off: at => hs.forEach(h => h.off(at)) }; }
   if (d.card) {
     const c = SND.cards.get(d.card); if (!c) return null; const x = d.fx === 'robo' && SND.roboTone(c.id, low, m);
     if (x) return fire(x.sus.buffer, to, t, x.gain * (low ? 1.5 : 1) * vel, { rate: Math.pow(2, (m - x.m) / 12), loop: [x.sus.loopStart, x.sus.loopEnd], dur, rel: 0.2 });
     const u = SND.sustainOf(c), tune = SND.tuneOf(c, low), rate = Math.pow(2, (m - (low ? 36 : 72) + (tune == null ? (low ? -12 : 0) : tune)) / 12);
     return fire(u.buffer, to, t, c.toneGain * (low ? 1.5 : 1) * vel, { rate, loop: [u.loopStart, u.loopEnd], dur, rel: 0.25 });
   }
-  const s = SND.songs.get(d.song); if (!s) return null; const g = kit(d.song), rel = (low ? g.bi : g.li)[1].r || 0.08, gain = GAINS[d.song][r.id] * vel, all = [[m, 1]];
-  if (!low && g.thick && chord && (dur == null || dur > 7 / S.bpm)) for (const x of under(m, chord)) all.push([x, g.thick]);
+  const s = SND.songs.get(d.song); if (!s) return null; const g = kit(d.song), rel = (low ? g.bi : g.li)[1].r || 0.08, gain = GAINS[d.song][r.id] * vel;
   const hs = all.map(([n, a]) => { const [b, rate] = toneBuf(s[r.id], n, v); return b && fire(b, to, t, gain * a, { rate, dur, rel }); }).filter(Boolean);
   return { off: at => hs.forEach(h => h.off(at, rel)) };
 }
@@ -166,14 +180,14 @@ function tick() {
   try {
     while (nextT < ctx.currentTime + AHEAD) {
       if (step === 0 && pending && pending.ready) { commitSong(); bar = 0; }
-      const sd = 15 / S.bpm, g = kit(S.song), t0 = nextT, t = t0 + (step % 2 ? (g.sw || 0) * sd : 0), ch = chordNow(), vel = () => g.raw ? 1 : 0.93 + Math.random() * 0.14;
+      const sd = 15 / S.bpm, g = kit(S.song), t0 = nextT, t = t0 + (step % 2 ? S.sw * sd : 0), ch = chordNow(), vel = () => g.raw ? 1 : 0.93 + Math.random() * 0.14;
       line.push({ t: t0, step, bar, sd }); if (line.length > 40) line.shift();
       if (step === 0) barHead(t0);
       for (const r of S.rows) {
         const sk = skip.get(r.id + step); if (sk != null) { skip.delete(r.id + step); if (Math.abs(t - sk) < sd * 1.5) continue; }
         if (isTone(r)) { for (const n of r.notes) if (n.pos === step && !n.open) playTone(r, fit(n.m, S.ch[0], ch, r.id === 'bass' ? 'follow' : g.fit, strong(n)), n.v, t, n.len * sd * 0.92, vel(), ch); continue; }
         let c = r.cells[step];
-        if (c === '.' && r.id === 'snare' && fillOn(bar)) { const f = g.fill[step]; if (f && f !== '.') c = f; }      // 8小節目の自動おかず
+        if (c === '.' && r.id === 'snare' && fillOn(bar)) { const f = fillOf()[step]; if (f && f !== '.') c = f; }      // 8小節目の自動おかず
         if (c === '.') continue;
         if (r.snd.card) { const n = SND.cards.get(r.snd.card); if (n) { const e = n.buffer.duration / (16 * sd), every = e > 2.05 ? 4 : e > 1.05 ? 2 : 1; if (bar % every) continue; } }   // 1小節より長い声は、言い終わるまで待つ
         playHit(r, c, t + (r.id === 'kick' || g.raw ? 0 : Math.random() * 0.004), vel(), { bar, pos: step }); if (r.id === 'kick' && c === 'X' && r.on) duck(t);
@@ -182,7 +196,8 @@ function tick() {
     }
   } catch (e) { report(e); }
 }
-const fillOn = b => b === 7 && row('snare').on && row('snare').cells.some(c => c !== '.') && !!kit(S.song).fill;
+const fillOn = b => b === 7 && row('snare').on && row('snare').cells.some(c => c !== '.') && S.fill;
+const fillOf = () => kit(S.song).fill || '........x.x.xxXX';
 function play() { if (playing) return; resume(); keepAlive(true); playing = true; step = 0; bar = 0; line.length = 0; nextT = ctx.currentTime + 0.06; timer = setInterval(tick, 25); tick(); $('play').textContent = '■'; $('play').classList.add('on'); }
 function stop() {
   setTap(false); keepAlive(false); letGo(); endAll(); clearInterval(timer); playing = false; vis.length = 0; skip.clear(); stopFx(); for (const v of voices) { try { v.s.stop(); } catch (e) {} }
@@ -324,10 +339,17 @@ const endAll = () => { for (const k of [...holds]) endKey(k); };
 // ===================== 画面：上と行 =====================
 let toastId = 0;
 function toast(m, ms = 1800) { $('toast').textContent = m; $('toast').classList.add('show'); clearTimeout(toastId); toastId = setTimeout(() => $('toast').classList.remove('show'), ms); }
+const FULL = { sw: 0.35, duck: 0.9, wide: 1 };
+function drawBase() {
+  const o = origin(S.song, S.blank), at = (id, p, q) => { const el = $(id); el.value = Math.round(+el.min + p * (el.max - el.min)); el.parentNode.style.setProperty('--at', q); el.parentNode.classList.toggle('moved', Math.abs(p - q) > 0.012); };
+  const bpm = v => (v - 60) / 140; at('tempo', bpm(S.bpm), bpm(o.bpm)); $('popVal').textContent = S.bpm;
+  for (const k in FULL) { at(k, S[k] / FULL[k], o[k] / FULL[k]); $(k + 'Val').textContent = Math.round(S[k] / FULL[k] * 10); }
+  $('thick').classList.toggle('on', !!S.thick); $('fill').classList.toggle('on', S.fill);
+}
 let lastErr = ''; function report(e) { const m = (e && (e.message || e.reason && e.reason.message)) || String(e); console.error(e); if (m !== lastErr) { lastErr = m; toast('エラー：' + m, 5000); } }
 window.addEventListener('error', e => report(e.error || e.message)); window.addEventListener('unhandledrejection', e => report(e.reason));
 const SPK = on => `<svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="${on ? 'M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12' : 'M16 9l6 6M22 9l-6 6'}" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>`;
-function drawTop() { $('songName').textContent = kit(pending ? pending.id : S.song).name; $('tempoVal').textContent = $('popVal').textContent = S.bpm; $('tempo').value = S.bpm; $('pocketCount').textContent = SND.cards.size; }
+function drawTop() { drawBase(); $('songName').textContent = songName(); $('tempoVal').textContent = $('popVal').textContent = S.bpm; $('tempo').value = S.bpm; $('pocketCount').textContent = SND.cards.size; }
 function drawAll() { drawTop(); drawChords(); drawRows(); drawBar(); drawPads(); drawXY(); S.rows.forEach(applyRow); }
 function drawRows() {
   const box = $('rows'); box.innerHTML = '';
@@ -347,7 +369,7 @@ function drawRow(r) {
   const ds = r.notes.map(n => deg(n.m)), hi = Math.max(...ds, 0) + 1, lo = Math.min(...ds, 99) - 1, H = 44;
   cs.forEach((c, i) => { const n = r.notes.find(x => x.pos === i) || r.notes.find(x => i > x.pos && i < x.pos + x.len); if (!n) { c.innerHTML = ''; return; } const y = (hi - deg(n.m)) / Math.max(1, hi - lo) * (100 - H); c.innerHTML = `<u class="${n.pos === i ? '' : 't'}" style="top:${y}%;height:${H}%;bottom:auto">${n.pos === i ? KANA[deg(n.m) % 7] : ''}</u>`; });
 }
-function drawFill(on) { const r = row('snare'), el = document.querySelector('.r[data-id=snare]'); if (!el) return; const f = kit(S.song).fill; el.querySelectorAll('.cell').forEach((c, i) => { const g = c.querySelector('.f'); if (g) g.remove(); if (on && r.cells[i] === '.' && f[i] && f[i] !== '.') c.insertAdjacentHTML('beforeend', '<u class="f"></u>'); }); }
+function drawFill(on) { const r = row('snare'), el = document.querySelector('.r[data-id=snare]'); if (!el) return; const f = fillOf(); el.querySelectorAll('.cell').forEach((c, i) => { const g = c.querySelector('.f'); if (g) g.remove(); if (on && r.cells[i] === '.' && f[i] && f[i] !== '.') c.insertAdjacentHTML('beforeend', '<u class="f"></u>'); }); }
 function select(id, quiet) { if (selected === id) return; const was = row(selected), kind = r => r && isTone(r) ? r.id : 'hit', same = kind(was) === kind(row(id)); selected = id; S.rows.forEach(r => { const el = document.querySelector(`.r[data-id=${r.id}]`); if (el) el.classList.toggle('sel', r.id === id); }); drawBar(); drawXY(); if (!same && !fxMode) drawPads(); }
 function drawBar() { const r = row(selected); $('selName').textContent = nameOf(r); $('selName').parentNode.style.setProperty('--c', colorOf(r)); $('chBeat').textContent = isTone(r) ? 'フレーズをかえる' : 'リズムをかえる'; $('addRow').disabled = S.rows.length >= 5 + MAX_EXTRA; }
 
@@ -453,7 +475,7 @@ const mini = cells => `<div class="mini">${cells.map(c => `<i class="${c === '.'
 const noteCells = ns => { const a = Array(16).fill('.'); ns.forEach(n => { for (let i = 0; i < Math.max(1, Math.round(n.len)); i++) if (n.pos + i < 16) a[n.pos + i] = i ? 'x' : 'X'; }); return a; };
 const cardsNew = () => [...SND.cards.values()].sort((a, b) => b.created - a.created);
 
-function songSheet() { sheet('曲をえらぶ', '5つの行とはやさが、次の小節から変わります。足した行と、録った音に替えた行の音はそのまま残ります。', box => { const g = group(box); KITS.forEach(k => opt(g, `${k.fresh ? '<em>新しい</em>' : ''}${k.name}<small>${k.genre}・${k.bpm}<br>${k.about}</small>`, k.id === S.song, () => { closeSheet(); chooseSong(k.id); })); }); }
+function songSheet() { sheet('曲をえらぶ', '5つの行と、コードやノリが、次の小節から変わります。足した行と、録った音に替えた行の音はそのまま残ります。', box => { const n = group(box, null, 'g1'); opt(n, '＋ まっさらから始める<small>マス目は全部からっぽ。たたいて、録って、自分の曲を作る</small>', S.blank, () => { closeSheet(); chooseSong(BLANK.song, true); }, 'fresh'); const g = group(box); KITS.forEach(k => opt(g, `${k.fresh ? '<em>新しい</em>' : ''}${k.name}<small>${k.genre}・${k.bpm}<br>${k.about}</small>`, k.id === S.song && !S.blank, () => { closeSheet(); chooseSong(k.id); })); }); }
 // 声を変える：もとの声 ／ ロボ（もとの声は消えない）
 const voice = (id, fx) => fx ? { card: id, fx } : { card: id };
 function fxPick(g, now, f) { opt(g, 'もとの声<small>録ったまま</small>', !now, b => f(null, b)); opt(g, 'ロボ<small>曲の和音で歌う声になる</small>', now === 'robo', b => f('robo', b)); }
@@ -543,9 +565,14 @@ $('chSound').addEventListener('click', () => soundSheet(row(selected))); $('chBe
 $('fxBtn').addEventListener('click', () => { fxMode = !fxMode; if (fxMode) setTap(false); drawPads(); });      // エフェクトの間はたたけないので、記録も切る
 $('tap').addEventListener('click', () => { setTap(!tapMode); if (tapMode) { if (fxMode) { fxMode = false; drawPads(); } if (!playing) play(); } toast(tapMode ? '下をたたくと、マス目に入ります' : 'たたいても、鳴るだけになります', 1400); });
 $('rec').addEventListener('pointerdown', e => { e.preventDefault(); try { $('rec').setPointerCapture(e.pointerId); } catch (_) {} startRec(); }); ['pointerup', 'pointercancel'].forEach(v => $('rec').addEventListener(v, stopRec)); $('rec').addEventListener('touchend', e => e.preventDefault(), { passive: false });
-let popId = 0; const popKeep = () => { clearTimeout(popId); popId = setTimeout(popHide, 3000); }, popHide = () => { $('pop').classList.add('hidden'); $('tempoBtn').classList.remove('on'); };
-$('tempoBtn').addEventListener('click', () => { if (!$('pop').classList.contains('hidden')) return popHide(); $('pop').classList.remove('hidden'); $('tempoBtn').classList.add('on'); popKeep(); });
-$('tempo').addEventListener('pointerdown', () => { remember(); popKeep(); }); $('tempo').addEventListener('input', e => { setTempo(+e.target.value); drawTop(); popKeep(); });
+// はやさ・ノリ：曲に仕込んである値を見せて、変えられるようにする。黄色い線が、曲のもとの位置
+const popHide = () => { $('pop').classList.add('hidden'); $('tempoBtn').classList.remove('on'); };
+$('tempoBtn').addEventListener('click', () => { if (!$('pop').classList.contains('hidden')) return popHide(); $('pop').classList.remove('hidden'); $('tempoBtn').classList.add('on'); drawBase(); });
+document.addEventListener('pointerdown', e => { if (!$('pop').classList.contains('hidden') && !e.target.closest('#pop, #tempoBtn, #undo, #play')) popHide(); }, true);
+$('tempo').addEventListener('pointerdown', remember); $('tempo').addEventListener('input', e => { setTempo(+e.target.value); drawTop(); });
+let roomId = 0; for (const id of ['sw', 'duck', 'wide']) { $(id).addEventListener('pointerdown', remember); $(id).addEventListener('input', e => { S[id] = +e.target.value / 100 * FULL[id]; if (id === 'wide') { setWide(); clearTimeout(roomId); roomId = setTimeout(makeRoom, 160); } drawBase(); }); }
+$('thick').addEventListener('click', () => { remember(); S.thick = S.thick ? 0 : origin(S.song, S.blank).thick || 0.55; applyRow(row('lead')); drawBase(); if (!playing) sample(row('lead')); });
+$('fill').addEventListener('click', () => { remember(); S.fill = !S.fill; if (!S.fill) drawFill(false); drawBase(); });
 
 SND.onError = report; SND.start(); const first = SND.loadSong(KITS[0].id); applySong(KITS[0].id);
 $('startBtn').addEventListener('click', async () => {

@@ -11,5 +11,9 @@ self.onmessage = e => {
     const have = new Set(L.needed(g, row).map(String)), keys = L.range(g, row).flatMap(m => L.vowels(g, row).map(w => m + w)).filter(k => !have.has(String(k)));
     send({ t: 'rest', id: d.id, row, tones: tones(g, row, keys) });
   }
+  if (d.t === 'low' && !g.thick) {                                          // ハモりを入れたときに使う、メロディの低いほう
+    const lo = L.range(g, 'lead')[0], keys = []; for (let m = lo - 10; m < lo; m++) if (self.SIMPLEKIT.WHITE.includes(m % 12)) for (const w of L.vowels(g, 'lead')) keys.push(m + w);
+    send({ t: 'rest', id: d.id, row: 'lead', tones: tones(g, 'lead', keys) });
+  }
   if (d.t === 'perc') send({ t: 'perc', name: d.name, snd: pack(L.percSound(d.name)) });
 };

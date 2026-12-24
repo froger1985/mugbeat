@@ -1,7 +1,7 @@
 // 音の用意：曲の音（裏の作業役が作る）と、録った音
 (() => {
 'use strict';
-const V = '?v=4', SRK = 44100;
+const V = '?v=5', SRK = 44100;
 const mono = (n, sr) => new AudioBuffer({ length: n, numberOfChannels: 1, sampleRate: sr });
 const stereo = ([l, r]) => { const b = new AudioBuffer({ length: l.length, numberOfChannels: 2, sampleRate: SRK }); b.copyToChannel(l, 0); b.copyToChannel(r, 1); return b; };
 
@@ -26,6 +26,8 @@ function done(key) { const w = waiting.get(key) || []; waiting.delete(key); w.fo
 const need = (key, has, msg) => has ? Promise.resolve() : new Promise(ok => { if (waiting.has(key)) waiting.get(key).push(ok); else { waiting.set(key, [ok]); worker.postMessage(msg); } });
 const loadSong = id => need('song:' + id, songs.has(id), { t: 'song', id });
 const loadPerc = name => need('perc:' + name, percs.has(name), { t: 'perc', name });
+// ハモり用に、メロディの低いほうの音を足しておく
+const low = id => { const s = songs.get(id); if (s && !s.low) { s.low = true; worker.postMessage({ t: 'low', id }); } };
 const load = snd => snd.song ? loadSong(snd.song) : snd.perc ? loadPerc(snd.perc) : Promise.resolve();
 // 使っていない曲の音は忘れる（iPhoneのメモリを使いすぎないように）
 function forget(keep) { for (const id of [...songs.keys()]) if (songs.size > 5 && !keep.has(id)) songs.delete(id); }
@@ -194,5 +196,5 @@ async function restore() {
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
   } catch (e) { console.warn('load failed', e); }
 }
-window.SND = { start, songs, percs, load, loadSong, forget, cards, addCard, save, drop, restore, trimAndNormalize, sustainOf, tuneOf, robo, roboChord, roboTone, keepRobo, set onError(f) { onError = f; } };
+window.SND = { start, low, songs, percs, load, loadSong, forget, cards, addCard, save, drop, restore, trimAndNormalize, sustainOf, tuneOf, robo, roboChord, roboTone, keepRobo, set onError(f) { onError = f; } };
 })();

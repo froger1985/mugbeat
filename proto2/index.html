@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#15161a">
 <title>Mugbeat</title>
-<link rel="stylesheet" href="style.css?v=6">
+<link rel="stylesheet" href="style.css?v=7">
 </head>
 <body>
 <div id="start" class="overlay">
@@ -21,11 +21,17 @@
   <header class="top">
     <button id="play" aria-label="再生">▶</button>
     <button id="songBtn"><small>曲</small><b id="songName"></b></button>
-    <button id="tempoBtn"><small>はやさ</small><b id="tempoVal"></b></button>
+    <button id="tempoBtn"><small>はやさ・ノリ</small><b id="tempoVal"></b></button>
     <button id="undo" aria-label="もどす"><svg viewBox="0 0 24 24"><path d="M20 12H5M11 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <button id="pocketBtn" aria-label="録った音"><svg viewBox="0 0 24 24"><path d="M4 7h16l-1.5 12a2 2 0 0 1-2 1.8h-9a2 2 0 0 1-2-1.8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8 7V5.5a4 4 0 0 1 8 0V7" fill="none" stroke="currentColor" stroke-width="2"/></svg><span id="pocketCount">0</span></button>
   </header>
-  <div id="pop" class="pop hidden"><span>はやさ</span><input type="range" id="tempo" min="60" max="200" step="1"><b id="popVal"></b></div>
+  <div id="pop" class="pop hidden">
+    <div class="sl"><b>はやさ</b><div class="tr"><input type="range" id="tempo" min="60" max="200" step="1"><em>おそい</em><em>はやい</em></div><u id="popVal"></u></div>
+    <div class="sl"><b>はね</b><div class="tr"><input type="range" id="sw" min="0" max="100" step="1"><em>まっすぐ</em><em>はねる</em></div><u id="swVal"></u></div>
+    <div class="sl"><b>うねり</b><div class="tr"><input type="range" id="duck" min="0" max="100" step="1"><em>なし</em><em>キックで大きく沈む</em></div><u id="duckVal"></u></div>
+    <div class="sl"><b>広さ</b><div class="tr"><input type="range" id="wide" min="0" max="100" step="1"><em>目の前</em><em>広い場所・やまびこ</em></div><u id="wideVal"></u></div>
+    <div class="sw2"><button id="thick" class="opt">ハモり<small>メロディに音を重ねる</small></button><button id="fill" class="opt">おかず<small>8小節目だけスネアが増える</small></button></div>
+  </div>
 
   <!-- 4小節分のコード。鳴っている小節が光る。タップで変える -->
   <section id="chords" class="chords"></section>
@@ -62,13 +68,13 @@
   <div id="shBody"></div>
 </div>
 
-<script src="../songs/dsp.js?v=4"></script>
-<script src="../songs/simple.js?v=4"></script>
-<script src="../songs/kits.js?v=4"></script>
-<script src="../songs/gains.js?v=4"></script>
-<script src="../songs/pitch.js?v=4"></script>
-<script src="sound.js?v=2"></script>
-<script src="app.js?v=7"></script>
+<script src="../songs/dsp.js?v=5"></script>
+<script src="../songs/simple.js?v=5"></script>
+<script src="../songs/kits.js?v=5"></script>
+<script src="../songs/gains.js?v=5"></script>
+<script src="../songs/pitch.js?v=5"></script>
+<script src="sound.js?v=3"></script>
+<script src="app.js?v=8"></script>
 <script src="../proto/nozoom.js?v=1"></script>
 </body>
 </html>
