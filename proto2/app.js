@@ -185,6 +185,15 @@ function playTone(r, m, v, t, dur, vel = 1, chord = null) {
 // ===================== くり返し =====================
 let nextT = 0, step = 0, bar = 0, timer = 0;
 const line = [], vis = [], skip = new Map();
+// 鍵盤の音：コードごとのペンタトニック。ドレミソラのうち、ファ・レのコードでは ミ→ファ、ソ・ミのコードでは ド→シ だけが変わる
+const family = c => c === 'F' || c === 'Dm' ? 'F' : c === 'G' || c === 'Em' ? 'G' : 'C';
+function slide(m, from, to) {
+  const a = family(from), b = family(to), p = m % 12; let x = a === 'F' && p === 5 ? m - 1 : a === 'G' && p === 11 ? m + 1 : m;
+  if (b === 'F' && x % 12 === 4) x++; else if (b === 'G' && x % 12 === 0) x--; return x;
+}
+// マス目の音を、いまのコードでの高さに直す。鍵盤で入れた音（k）は、弾いたときと同じずらし方をする
+const nearLead = r => r.id === 'lead' && kit(S.song).fit === 'near';
+const tune = (r, n, ch) => n.k && nearLead(r) ? slide(n.m, S.ch[0], ch) : fit(n.m, S.ch[0], ch, r.id === 'bass' ? 'follow' : kit(S.song).fit, strong(n));
 const chordNow = b => S.ch[(b == null ? bar : b) % 4];
 const outLate = () => (ctx.outputLatency || 0) + (ctx.baseLatency || 0);
 function tick() {
@@ -196,7 +205,7 @@ function tick() {
       if (step === 0) barHead(t0);
       for (const r of S.rows) {
         const sk = skip.get(r.id + step); if (sk != null) { skip.delete(r.id + step); if (Math.abs(t - sk) < sd * 1.5) continue; }
-        if (isTone(r)) { for (const n of r.notes) if (n.pos === step && !n.open) playTone(r, fit(n.m, S.ch[0], ch, r.id === 'bass' ? 'follow' : g.fit, strong(n)), n.v, t, n.len * sd * 0.92, vel(), ch); continue; }
+        if (isTone(r)) { for (const n of r.notes) if (n.pos === step && !n.open) playTone(r, tune(r, n, ch), n.v, t, n.len * sd * 0.92, vel(), ch); continue; }
         let c = r.cells[step];
         if (c === '.' && r.id === 'snare' && fillOn(bar)) { const f = fillOf()[step]; if (f && f !== '.') c = f; }      // 8小節目の自動おかず
         if (c === '.') continue;
@@ -340,9 +349,9 @@ function setTap(on) { tapMode = on; $('tap').classList.toggle('on', on); $('tap'
 function flash(id, pos) { const c = document.querySelectorAll(`.r[data-id=${id}] .cell`)[pos]; if (!c) return; c.classList.remove('flash'); void c.offsetWidth; c.classList.add('flash'); }
 function tapHit(r, cell) { if (rec) return; select(r.id, true); playHit(r, cell, ctx.currentTime); record(r, pos => { r.cells[pos] = cell === 'H' && pos % 2 ? 'h' : cell; }); }
 function tapKey(r, m) {
-  if (rec) return null; const h = playing && heard(ctx.currentTime - outLate()), g = kit(S.song), ch = chordNow(h ? h.bar : 0), v = (r.notes[0] || read(g[r.id])[0]).v;
-  const s = playTone(r, fit(m, S.ch[0], ch, r.id === 'bass' ? 'follow' : g.fit, true), v, ctx.currentTime, null, 1, ch); if (!s) return null;
-  const note = record(r, pos => { r.notes = r.notes.filter(n => n.pos !== pos); const n = { pos, m, len: 1, v, open: true }; r.notes.push(n); return n; }), k = { s, note, r, t: ctx.currentTime }; holds.add(k); return k;
+  if (rec) return null; const ch = keyCh, v = (r.notes[0] || read(kit(S.song)[r.id])[0]).v, s = playTone(r, m, v, ctx.currentTime, null, 1, ch); if (!s) return null;      // 見えているとおりの音を鳴らす
+  const near = nearLead(r), home = near ? slide(m, ch, S.ch[0]) : fit(m, ch, S.ch[0], 'follow', true);                                                          // マス目には、1小節目の高さに直して入れる
+  const note = record(r, pos => { r.notes = r.notes.filter(n => n.pos !== pos); const n = { pos, m: home, len: 1, v, open: true, ...(near ? { k: true } : {}) }; r.notes.push(n); return n; }), k = { s, note, r, t: ctx.currentTime }; holds.add(k); return k;
 }
 function endKey(k) { if (!k || !holds.delete(k)) return; const t = ctx.currentTime; k.s.off(Math.max(t, k.t + 0.06)); if (k.note) { k.note.len = clamp(Math.round((t - k.t) / (15 / S.bpm)), 1, 16); delete k.note.open; drawRow(k.r); } }
 const endAll = () => { for (const k of [...holds]) endKey(k); };
@@ -413,6 +422,9 @@ function bindCells(el, id) {
 const hear = (r, n) => { if (!playing) playTone(r, n.m, n.v, ctx.currentTime, 0.22, 1, S.ch[0]); };
 
 // ===================== 画面：下の8つ =====================
+// 鍵盤：いまのコードのペンタトニックにして、コードの中心の3つの音を光らせる。棒の長さが高さ。名前は押している間だけ
+let keyCh = 'Am';
+function paintKeys() { keyCh = S.ch[Math.max(0, barNow)]; document.querySelectorAll('.pad.tone').forEach(el => { el.pitch = slide(el.home, 'C', keyCh); el.classList.toggle('in', TRI[keyCh].includes(el.pitch % 12)); if (!el.classList.contains('on')) el.querySelector('b').textContent = KANA[deg(el.pitch) % 7]; }); }
 function drawPads() {
   const box = $('pads'); if (!fxMode || !box.classList.contains('fxs')) { letGo(); endAll(); box.innerHTML = ''; } else return;
   box.classList.toggle('fxs', fxMode); box.parentNode.classList.toggle('fxs', fxMode); $('fxBtn').classList.toggle('on', fxMode); if (fxMode) { fxPads(box); return; }
@@ -423,7 +435,7 @@ function drawPads() {
   };
   if (isTone(r)) {                                                        // 鍵盤：曲の高さに近い ドレミソラ
     const lo = Math.min(...(r.notes.length ? r.notes : read(kit(S.song)[r.id])).map(n => n.m)), five = [0, 2, 4, 7, 9], all = []; for (let m = lo - 4; all.length < 8; m++) if (five.includes(((m % 12) + 12) % 12) && (all.length || m >= lo - 2)) all.push(m);
-    for (const i of [4, 5, 6, 7, 0, 1, 2, 3]) { const m = all[i], id = r.id; pad('key' + (m % 12 === 0 ? ' do' : ''), KANA[deg(m) % 7], colorOf(r), () => tapKey(row(id), m)); } return;
+    for (const i of [4, 5, 6, 7, 0, 1, 2, 3]) { const id = r.id, el = pad('key tone', `<i style="height:${9 + i * 6}px"></i><b></b>`, colorOf(r), () => tapKey(row(id), el.pitch)); el.home = all[i]; } paintKeys(); return;
   }
   if (isCut(r)) { const m = countOf(r), id = r.id; for (let i = 1; i <= 8; i++) i <= m ? pad('key', String(i), colorOf(r), () => { tapHit(row(id), String(i)); return null; }) : pad('none', ''); return; }      // きざんだ声：かけら1〜8
   const ex = S.rows.filter(x => !INFO[x.id]);
@@ -481,7 +493,7 @@ const CHORD = { C: ['ド', '明るい'], F: ['ファ', '明るい'], G: ['ソ', 
 const FLOW = [[['Am', 'F', 'C', 'G'], 'もりあがる'], [['F', 'G', 'Em', 'Am'], 'きらきら'], [['Dm', 'G', 'Dm', 'G'], 'ファンク'], [['Am', 'Em', 'F', 'C'], 'はまる']];
 let chAt = -1, chFrom = null, barNow = -1;                                     // 選んでいる箱、選び始めたときのメロディとベース、鳴っている小節
 const phraseNow = () => ({ ch: S.ch[0], lead: row('lead').notes.map(n => ({ ...n })), bass: row('bass').notes.map(n => ({ ...n })) });
-function markBar(b) { if (b === barNow) return; barNow = b; [...$('chords').children].forEach((x, i) => x.classList.toggle('now', i === b)); }
+function markBar(b) { if (b === barNow) return; barNow = b; [...$('chords').children].forEach((x, i) => x.classList.toggle('now', i === b)); paintKeys(); }
 function drawChords() {
   const box = $('chords'), pop = $('chPop'); box.innerHTML = '';
   S.ch.forEach((c, i) => { const b = document.createElement('button'); b.className = (i === barNow ? 'now ' : '') + (i === chAt ? 'pick' : ''); b.innerHTML = `<em>${i + 1}</em>${CHORD[c][0]}<small>${CHORD[c][1]}</small>`; b.addEventListener('click', () => chAt === i ? closeChords() : openChords(i)); box.appendChild(b); });
@@ -499,9 +511,9 @@ async function setChords(ch, b) {
   remember(); const from = chFrom || (chFrom = phraseNow());
   if (ch[0] !== S.ch[0]) {                                                     // マス目に見えているのは1小節目の高さなので、いっしょに動かす
     const d = lift(ch[0]) - lift(from.ch), near = kit(S.song).fit === 'near', move = n => ({ ...n, m: undeg(deg(n.m) + d) });
-    row('bass').notes = from.bass.map(move); row('lead').notes = from.lead.map(n => near ? { ...n, m: fit(n.m, from.ch, ch[0], 'near', strong(n)) } : move(n)); drawRow(row('lead')); drawRow(row('bass')); if (!fxMode && isTone(row(selected))) drawPads();
+    row('bass').notes = from.bass.map(move); row('lead').notes = from.lead.map(n => near && n.k ? { ...n, m: slide(n.m, from.ch, ch[0]) } : near ? { ...n, m: fit(n.m, from.ch, ch[0], 'near', strong(n)) } : move(n)); drawRow(row('lead')); drawRow(row('bass')); if (!fxMode && isTone(row(selected))) drawPads();
   }
-  const all = S.ch.filter((c, i) => c !== ch[i]).length > 1 || one < 0; S.ch = [...ch]; rechord(); drawChords();
+  const all = S.ch.filter((c, i) => c !== ch[i]).length > 1 || one < 0; S.ch = [...ch]; rechord(); drawChords(); paintKeys();
   if (!playing) (all ? ch : [ch[one]]).forEach((c, i) => {                     // 止まっているときは、その場で鳴らして聞かせる
     const t = ctx.currentTime + 0.03 + i * 0.42, l = row('lead'), v = (l.notes[0] || read(kit(S.song).lead)[0]).v, w = (row('bass').notes[0] || read(kit(S.song).bass)[0]).v;
     for (let m = 64; m < 76; m++) if (TRI[c].includes(m % 12)) playTone(l, m, v, t, 0.38, 0.6); for (let m = 33; m < 45; m++) if (m % 12 === TRI[c][0]) playTone(row('bass'), m, w, t, 0.38, 0.9);

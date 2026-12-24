@@ -79,7 +79,7 @@ button:disabled { opacity: .3; }
 .play { flex: none; height: 158px; display: flex; gap: 8px; }
 #pads { flex: 1; position: relative; display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: 1fr 1fr; gap: 6px; min-width: 0; }
 .pad { position: relative; border-radius: 13px; background: var(--panel); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; font-weight: 700; color: rgba(0,0,0,.72); touch-action: none; text-align: center; overflow: hidden; }
-.pad.has { background: var(--c); } .pad.key { font-size: 19px; background: color-mix(in srgb, var(--c) 78%, #777); } .pad.key.do { background: color-mix(in srgb, var(--c) 78%, #000); }
+.pad.has { background: var(--c); } .pad.key { font-size: 19px; background: color-mix(in srgb, var(--c) 78%, #777); }
 .pad.on { filter: brightness(1.4); outline: 3px solid #fff; outline-offset: -3px; } .pad.hit { filter: brightness(1.4); }
 .pad.has small { font-size: 10px; font-weight: 700; opacity: .8; } .pad.has:has(small) { font-size: 10.5px; letter-spacing: -.03em; white-space: nowrap; }
 .pad.none { color: var(--sub); font-weight: 400; font-size: 10px; }
@@ -121,6 +121,10 @@ button:disabled { opacity: .3; }
 .volrow { display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--sub); } .volrow input { flex: 1; height: 44px; accent-color: #ffd84d; }
 .line { display: flex; gap: 6px; align-items: center; margin-bottom: 7px; } .line .opt { flex: 1; min-height: 50px; } .line .x { width: 48px; height: 50px; color: var(--sub); }
 #toast { position: fixed; left: 50%; top: calc(env(safe-area-inset-top) + 56px); transform: translateX(-50%); background: rgba(58,61,71,.97); padding: 10px 16px; border-radius: 12px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 30; width: max-content; max-width: 92vw; text-align: center; } #toast.show { opacity: 1; }
+/* 鍵盤 */
+.pad.tone { background: color-mix(in srgb, var(--c) 30%, #24262e); color: #fff; transition: background .12s; } .pad.tone.in { background: var(--c); color: #15161a; }
+.pad.tone i { position: absolute; left: 50%; bottom: 12px; width: 26px; margin-left: -13px; border-radius: 7px; background: rgba(255,255,255,.14); } .pad.tone.in i { background: rgba(0,0,0,.26); }
+.pad.tone b { position: relative; font-size: 22px; opacity: 0; } .pad.tone.on b { opacity: 1; }
 /* きざむ */
 .grid + .grid { margin-top: 8px; }
 .mini.num { height: 15px; } .mini.num i { font-style: normal; font-size: 8px; font-weight: 700; color: #15161a; line-height: 15px; text-align: center; }
