@@ -1,5 +1,6 @@
 // レコードのように、曲を手で動かす部品（テープ・ちぢめる・スクラッチ）。
 // 鳴った音をずっと覚えておき、指で動かした場所から読み直す。離したら、その場所から元の速さで続ける。
+// 離したあとは、曲の拍とぴったり重なる所（拍の長さの何倍か戻った所）に着地する。
 // 続きの曲を鳴らす用意ができたら（off）、覚えた音の「先に進んでいた分」を切り捨てて、ふつうの曲につなぐ。
 class Grab extends AudioWorkletProcessor {
   constructor() {
@@ -8,7 +9,7 @@ class Grab extends AudioWorkletProcessor {
     this.N = Math.floor(sampleRate * 2.5);                     // ちぢめる用に切り取る長さ
     this.ring = [new Float32Array(this.R), new Float32Array(this.R)];
     this.w = this.R;                                           // 次に書く場所（増え続ける番号）
-    this.mode = 'off'; this.phase = 'hold'; this.g = 0; this.on = false; this.tp = 0; this.speed = 1; this.offAt = 0; this.next = null; this.tell = 0; this.stuck = false;
+    this.mode = 'off'; this.phase = 'hold'; this.g = 0; this.on = false; this.tp = 0; this.speed = 1; this.offAt = 0; this.next = null; this.tell = 0; this.stuck = false; this.thin = 0; this.lo = [0, 0, 0, 0]; this.cutK = 1 - Math.exp(-2 * Math.PI * 270 / sampleRate);
     this.port.onmessage = e => this.msg(e.data);
   }
   msg(d) {
@@ -43,8 +44,15 @@ class Grab extends AudioWorkletProcessor {
   release(v) {
     if (this.mode === 'stutter') { this.speed = 1; this.steady(); return; }      // くり返していた所から、そのまま続ける
     if (this.mode === 'scratch' && !this.manual) this.tp = this.tp0;             // 押しただけなら、押した所から続ける
-    this.v0 = this.mode === 'scratch' ? (Math.abs(v) > 1.5 ? v : Math.max(-2, Math.min(2, this.vel))) : this.speed;
-    this.phase = 'free'; this.u = 0; this.D = Math.round(sampleRate * (this.mode === 'tape' ? 0.35 : 0.12 + 0.2 * Math.abs(this.v0 - 1)));
+    this.v0 = this.mode === 'scratch' ? (v ? v : Math.max(-2, Math.min(2, this.vel))) : this.speed;                       // v：はじいた勢い（0＝はじいていない）
+    this.phase = 'free'; this.u = 0; this.D = Math.round(sampleRate * Math.max(this.mode === 'tape' ? 0.35 : 0.3, v && this.mode === 'scratch' ? 0.12 + 0.2 * Math.abs(v - 1) : 0));
+    this.aim(0); for (let k = 0; k < 3 && Math.abs(this.fix) * 1.5 > this.D; k++) { this.D = Math.round(Math.abs(this.fix) * 1.5); this.aim(0); }      // 直す量が多いときは、ゆっくり直す
+  }
+  // 着地する所を、いちばん近い拍にそろえる。x：落ち着くまでの道のりの、いまの位置（0〜1）
+  aim(x) {
+    const lag = this.w - 1 - this.tp + this.D * (1 - this.v0) * (1 - x) ** 4 / 4, most = Math.min(this.w - 1 + this.D * (1 - x) - this.low, this.R - sampleRate * 1.5);
+    this.x0 = x; if (!x && lag > most) { this.fix = 0; return; }                                     // 曲の始まりより前まで戻る勢い：ぶつかってから合わせる
+    let to = Math.max(0, Math.round(lag / this.beat)) * this.beat; while (to > most && to > 0) to = Math.max(0, to - this.beat); this.fix = lag - to;
   }
   steady() { this.phase = 'run'; this.speed = 1; this.tp = Math.min(this.w - 1, Math.max(this.w - this.R + sampleRate, Math.round(this.tp))); this.port.postMessage({ steady: (this.w - 1 - this.tp) / sampleRate, samples: this.w - 1 - this.tp }); }
   read(c, i) { const k = i % this.R; return this.ring[c][k < 0 ? k + this.R : k]; }
@@ -68,8 +76,10 @@ class Grab extends AudioWorkletProcessor {
       let gain = this.g; const edge = this.w - 1;
       if (this.phase === 'run') this.tp++;
       else if (this.phase === 'free') {                        // 離したあと：勢いのぶん回ってから、ふつうの速さに落ち着く
-        const x = Math.min(1, ++this.u / this.D), e = 1 - (1 - x) ** 3; this.speed = this.v0 + (1 - this.v0) * e; this.move(this.speed, edge); gain *= this.stuck ? 0 : Math.min(1, Math.abs(this.speed) * 5); if (x === 1) this.steady();
-      } else if (this.mode === 'tape') { this.speed += (this.hand - this.speed) * 0.0012; this.move(this.speed, edge); gain *= Math.min(1, this.speed * 6); }
+        const x = Math.min(1, ++this.u / this.D), e = 1 - (1 - x) ** 3, y = Math.min(1, (x - this.x0) / Math.max(0.01, 1 - this.x0)), was = this.stuck;
+        this.speed = this.v0 + (1 - this.v0) * e + this.fix * 6 * y * (1 - y) / (this.D * Math.max(0.01, 1 - this.x0)); this.move(this.speed, edge); if (was && !this.stuck) this.aim(x);      // 曲の始まりにぶつかったら、離れるときに合わせ直す
+        gain *= this.stuck ? 0 : Math.min(1, Math.abs(this.speed) * 5); if (x === 1) this.steady();
+      } else if (this.mode === 'tape') { this.speed += (this.hand - this.speed) * 0.0012; this.move(this.speed, edge); gain *= this.stuck ? 0 : Math.min(1, Math.abs(this.speed) * 6); }
       else if (this.mode === 'stutter') { const e = Math.min(this.len >> 2, 150); this.tp = this.from + this.k; gain *= Math.min(1, (this.k + 1) / e, (this.len - this.k) / e); if (++this.k >= this.len) this.k = 0; }
       else {
         const last = this.tp;
@@ -80,7 +90,11 @@ class Grab extends AudioWorkletProcessor {
         this.sp += (Math.abs(this.tp - last) - this.sp) * 0.01; gain *= Math.min(1, this.sp * 5) * (this.manual ? 0.85 : 0.6);      // 止めている間は鳴らない
       }
       const a = Math.floor(this.tp), r = this.tp - a, near = a >= edge;      // まだ来ていない音は読まない
-      for (let c = 0; c < out.length; c++) { const s = this.read(c, a); out[c][i] = (near || !r ? s : s * (1 - r) + this.read(c, a + 1) * r) * gain; }
+      this.thin += ((this.mode === 'scratch' && this.phase === 'hold' ? 1 : 0) - this.thin) * 0.002;      // こすっている間は、低い音をぬいて「キュッ」とさせる
+      for (let c = 0; c < out.length; c++) {
+        const s = this.read(c, a), v = near || !r ? s : s * (1 - r) + this.read(c, a + 1) * r, z = this.lo; z[c] += (v - z[c]) * this.cutK; const h = v - z[c]; z[c + 2] += (h - z[c + 2]) * this.cutK;
+        out[c][i] = (v + ((h - z[c + 2]) * 2 - v) * this.thin) * gain;
+      }
       this.t++;
     }
     if (this.mode !== 'off' && (this.tell += n) >= 1024) { this.tell = 0; this.port.postMessage({ now: currentTime + n / sampleRate, lag: (this.w - 1 - (this.mode === 'scratch' && this.phase === 'hold' && !this.manual ? this.tp0 : this.tp)) / sampleRate }); }
