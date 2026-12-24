@@ -110,7 +110,7 @@ function fire(buf, to, t, vol, o = {}) {
   const s = ctx.createBufferSource(), g = gainNode(0); s.buffer = buf; s.playbackRate.value = o.rate || 1; g.gain.setValueAtTime(vol, t);
   if (o.loop) { s.loop = true; s.loopStart = o.loop[0]; s.loopEnd = o.loop[1]; }
   s.connect(g).connect(to); s.start(t); const v = { s, g }; voices.add(v); s.onended = () => { voices.delete(v); g.disconnect(); };
-  const off = (at, rel) => { g.gain.setValueAtTime(vol, at); g.gain.setTargetAtTime(0, at, rel / 4); try { s.stop(at + rel * 1.5 + 0.02); } catch (e) {} };
+  const off = (at, rel = o.rel || 0.1) => { g.gain.setValueAtTime(vol, at); g.gain.setTargetAtTime(0, at, rel / 4); try { s.stop(at + rel * 1.5 + 0.02); } catch (e) {} };
   if (o.dur != null) off(t + o.dur, o.rel); return { off };
 }
 let lastCard = {};                                   // 録った音は、次が鳴ったら前を止める（声が重なってにごるのを防ぐ）
