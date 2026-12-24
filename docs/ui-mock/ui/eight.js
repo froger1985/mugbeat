@@ -1,0 +1,5 @@
+// 段を3つ足して8段にしたときの見え方
+const open=require('./run.js'),path=require('path');(async()=>{const se=process.argv[2]==='se',{b,p,W,H}=await open({se});await p.addStyleTag({content:'#ui .finger{display:none}'});
+await p.evaluate(async()=>{const A=__api;for(const [id,n,c] of [['x1','conga','X..x..X...x.X...'],['x2','clap','....X.......X...'],['x3','shaker','XxxxXxxxXxxxXxxx']]){await A.loadSnd({perc:n},'x');A.S.rows.push({id,on:true,x:1,y:0,vol:1,snd:{perc:n},cells:[...c]});A.applyRow(A.row(id))}UI.drawSong()});
+await H('tap','.go');await W(1500);const f=n=>p.screenshot({path:path.join(__dirname,`e-${se?'se-':''}${n}.png`)});await f('all');await H('tap','.tk[data-id=bass] .right');await W(2300);await f('bass');await p.evaluate(()=>document.querySelector('.song-pic').scrollTo({top:999}));await W(200);await f('end');await H('tap','.tk[data-id=x2] .right');await W(2300);await f('x2');
+console.log(JSON.stringify(await p.evaluate(()=>[...document.querySelectorAll('#ui .tk')].map(e=>e.dataset.id+' '+Math.round(e.getBoundingClientRect().height)))));await b.close()})().catch(e=>{console.log('FAIL',e.message.slice(0,400));process.exit(1)});

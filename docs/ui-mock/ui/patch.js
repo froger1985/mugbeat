@@ -1,0 +1,4 @@
+// 本物の音のしくみを、手元の見本の画面から使えるようにする（リポジトリのファイルは変えない）
+const fs=require('fs');module.exports=()=>{let s=fs.readFileSync('/home/user/mugbeat/proto2/app.js','utf8');const a='window.__m = {';if(s.split(a).length!==2)throw 1;
+const names='kit,row,isTone,isCut,plainHat,select,loadSnd,fitCells,voice,applyRow,remember,undo,drawRow,drawAll,drawPads,play,stop,fx,fxDown,fxUp,fxMove,tapeSpeed,heard,outLate,setTempo,setWide,makeRoom,setChords,strip,strips,voices,BEATS,own,tapHit,tapKey,endKey,setTap,slide,fit,read,settle,noteCells,TRI,deg,undeg,KANA,INFO,nameOf,FULL,CHORD,FLOW,PERC,nearLead,under,touch,hear,sample,DIV,WOB,cardsNew,resume,chooseSong,wideOf,strong';
+return s.replace(a,()=>`window.__api = { get S() { return S; }, get ctx() { return ctx; }, get playing() { return playing; }, get bar() { return bar; }, get keyCh() { return keyCh; }, get tapMode() { return tapMode; }, KITS, ${names} }; ${a}`)};
