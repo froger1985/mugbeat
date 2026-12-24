@@ -30,9 +30,13 @@ const loadSnd = (snd, id, ch = S.ch) => snd.card && snd.fx === 'robo' ? SND.robo
 const remember = () => { past.push(JSON.stringify(S)); if (past.length > 100) past.shift(); };
 const own = id => ({ lead: { song: id, c: 'lead' }, bass: { song: id, c: 'bass' }, kick: { song: id, c: 'K' }, snare: { song: id, c: 'S' }, hat: { song: id, c: 'H' } });
 
+// マス目には、1小節目で実際に鳴る高さを書く。曲の音でずれるものは、もとの高さを o に残して、鳴り方は変えない
+const settle = (notes, ch, mode) => mode !== 'near' ? notes : notes.map(n => { const m = fit(n.m, ch, ch, 'near', strong(n)); return m === n.m ? n : { ...n, m, o: n.m }; });
+// 自分でさわった音は、書いてあるとおりに鳴らす（コードには、鍵盤と同じ動き方でついていく）
+const touch = n => { n.k = true; delete n.o; };
 function songRows(id) {
   const g = kit(id), o = own(id);
-  return ROWS.map(k => ({ id: k, on: true, x: 1, y: 0, vol: 1, snd: o[k], ...(k === 'lead' || k === 'bass' ? { notes: read(g[k]) } : { cells: [...g[k]] }) }));
+  return ROWS.map(k => ({ id: k, on: true, x: 1, y: 0, vol: 1, snd: o[k], ...(k === 'lead' ? { notes: settle(read(g.lead), g.ch[0], g.fit) } : k === 'bass' ? { notes: read(g.bass) } : { cells: [...g[k]] }) }));
 }
 // 曲を替える：5行は新しい曲に。録った音に替えてある行は、音はそのままでリズムだけ新しくする。足した行は残す
 // 曲のノリ：はね・うねり・広さ・ハモり・おかず。まっさらは、花火の音を使ってからっぽから始める
@@ -193,7 +197,7 @@ function slide(m, from, to) {
 }
 // マス目の音を、いまのコードでの高さに直す。鍵盤で入れた音（k）は、弾いたときと同じずらし方をする
 const nearLead = r => r.id === 'lead' && kit(S.song).fit === 'near';
-const tune = (r, n, ch) => n.k && nearLead(r) ? slide(n.m, S.ch[0], ch) : fit(n.m, S.ch[0], ch, r.id === 'bass' ? 'follow' : kit(S.song).fit, strong(n));
+const tune = (r, n, ch) => n.k && nearLead(r) ? slide(n.m, S.ch[0], ch) : fit(n.o ?? n.m, S.ch[0], ch, r.id === 'bass' ? 'follow' : kit(S.song).fit, strong(n));
 const chordNow = b => S.ch[(b == null ? bar : b) % 4];
 const outLate = () => (ctx.outputLatency || 0) + (ctx.baseLatency || 0);
 function tick() {
@@ -405,7 +409,7 @@ function bindCells(el, id) {
     }
     if (!isTone(r)) { const n = id === 'hat' ? NEXT.hat : NEXT.other, v = n[(n.indexOf(r.cells[i]) + 1) % n.length]; p = { id: e.pointerId, v, i }; r.cells[i] = v; if (!playing && v !== '.') playHit(r, v, ctx.currentTime); drawRow(r); return; }
     let n = r.notes.find(x => x.pos === i); const fresh = !n;
-    if (!n) { const over = r.notes.find(x => i > x.pos && i < x.pos + x.len); if (over) over.len = i - over.pos; const near = [...r.notes].sort((a, b) => ((i - a.pos + 16) % 16) - ((i - b.pos + 16) % 16))[0] || read(kit(S.song)[id])[0]; n = { pos: i, m: near.m, len: 1, v: near.v }; r.notes.push(n); }
+    if (!n) { const over = r.notes.find(x => i > x.pos && i < x.pos + x.len); if (over) { over.len = i - over.pos; touch(over); } const near = [...r.notes].sort((a, b) => ((i - a.pos + 16) % 16) - ((i - b.pos + 16) % 16))[0] || read(kit(S.song)[id])[0]; n = { pos: i, m: near.m, len: 1, v: near.v, k: true }; r.notes.push(n); }
     p = { id: e.pointerId, n, fresh, x: e.clientX, y: e.clientY, d: deg(n.m), way: null }; hear(r, n); drawRow(r);
   });
   el.addEventListener('pointermove', e => {
@@ -413,8 +417,8 @@ function bindCells(el, id) {
     if (p.cut) { const dy = p.y - e.clientY; if (Math.abs(dy) > 9) p.moved = true; if (!p.moved) return; const k = String(clamp(p.k + Math.round(dy / 12), 1, p.m)); if (k !== r.cells[p.i]) { r.cells[p.i] = k; if (!playing) playHit(r, k, ctx.currentTime); drawRow(r); } return; }
     if (!p.n) { const i = at(e); if (i !== p.i) { p.i = i; r.cells[i] = p.v; drawRow(r); } return; }
     const dx = e.clientX - p.x, dy = p.y - e.clientY; if (!p.way) { if (Math.abs(dy) > 9 && Math.abs(dy) > Math.abs(dx)) p.way = 'y'; else if (Math.abs(dx) > 14) p.way = 'x'; else return; }
-    if (p.way === 'y') { const m = undeg(p.d + Math.round(dy / 12)), low = id === 'bass' ? 24 : 48; if (m !== p.n.m && m >= low && m <= low + 43) { p.n.m = m; hear(r, p.n); drawRow(r); } }
-    else { const next = Math.min(16, ...r.notes.filter(x => x.pos > p.n.pos).map(x => x.pos)), len = clamp(at(e) - p.n.pos + 1, 1, next - p.n.pos); if (len !== p.n.len) { p.n.len = len; drawRow(r); } }
+    if (p.way === 'y') { const m = undeg(p.d + Math.round(dy / 12)), low = id === 'bass' ? 24 : 48; if (m !== p.n.m && m >= low && m <= low + 43) { p.n.m = m; touch(p.n); hear(r, p.n); drawRow(r); } }
+    else { const next = Math.min(16, ...r.notes.filter(x => x.pos > p.n.pos).map(x => x.pos)), len = clamp(at(e) - p.n.pos + 1, 1, next - p.n.pos); if (len !== p.n.len) { p.n.len = len; touch(p.n); drawRow(r); } }
   });
   const up = e => { if (!p || e.pointerId !== p.id) return; const q = p; p = null; if (q.cut) { if (!q.fresh && !q.moved) { const r = row(id); r.cells[q.i] = '.'; drawRow(r); } return; } if (q.n && !q.fresh && !q.way) { const r = row(id); r.notes = r.notes.filter(x => x !== q.n); drawRow(r); } };
   el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
@@ -511,7 +515,7 @@ async function setChords(ch, b) {
   remember(); const from = chFrom || (chFrom = phraseNow());
   if (ch[0] !== S.ch[0]) {                                                     // マス目に見えているのは1小節目の高さなので、いっしょに動かす
     const d = lift(ch[0]) - lift(from.ch), near = kit(S.song).fit === 'near', move = n => ({ ...n, m: undeg(deg(n.m) + d) });
-    row('bass').notes = from.bass.map(move); row('lead').notes = from.lead.map(n => near && n.k ? { ...n, m: slide(n.m, from.ch, ch[0]) } : near ? { ...n, m: fit(n.m, from.ch, ch[0], 'near', strong(n)) } : move(n)); drawRow(row('lead')); drawRow(row('bass')); if (!fxMode && isTone(row(selected))) drawPads();
+    row('bass').notes = from.bass.map(move); row('lead').notes = from.lead.map(n => near && n.k ? { ...n, m: slide(n.m, from.ch, ch[0]) } : near ? { ...n, m: fit(n.o ?? n.m, from.ch, ch[0], 'near', strong(n)), o: undefined } : move(n)); drawRow(row('lead')); drawRow(row('bass')); if (!fxMode && isTone(row(selected))) drawPads();
   }
   const all = S.ch.filter((c, i) => c !== ch[i]).length > 1 || one < 0; S.ch = [...ch]; rechord(); drawChords(); paintKeys();
   if (!playing) (all ? ch : [ch[one]]).forEach((c, i) => {                     // 止まっているときは、その場で鳴らして聞かせる
@@ -575,7 +579,7 @@ function beatSheet(r) {
   const top = $('sheet').classList.contains('hidden') ? 0 : $('shBody').scrollTop, tone = isTone(r), cur = tone ? JSON.stringify(r.notes.map(n => [n.pos, n.m]).sort()) : r.cells.join('');
   sheet(nameOf(r) + (tone ? 'のフレーズ' : 'のリズム'), 'タップすると、鳴らしながら替えられます。あとからマス目で直せます。', box => {
     box.style.setProperty('--c', colorOf(r)); const set = f => { remember(); const q = row(r.id); f(q); drawRow(q); if (tone && !fxMode) drawPads(); beatSheet(q); }, seen = new Set();
-    if (tone) { const g = group(box, 'ほかの曲から（いまの曲に合う高さに直して入れます）'); KITS.forEach(k => { const ns = read(k[r.id]).map(n => ({ ...n, m: fit(n.m, k.ch[0], S.ch[0], 'follow', true) })); opt(g, k.name + mini(noteCells(ns)), JSON.stringify(ns.map(n => [n.pos, n.m]).sort()) === cur, () => set(q => { q.notes = ns; })); }); }
+    if (tone) { const g = group(box, 'ほかの曲から（いまの曲に合う高さに直して入れます）'); KITS.forEach(k => { const raw = read(k[r.id]).map(n => ({ ...n, m: fit(n.m, k.ch[0], S.ch[0], 'follow', true) })), ns = nearLead(r) ? settle(raw, S.ch[0], 'near') : raw; opt(g, k.name + mini(noteCells(ns)), JSON.stringify(ns.map(n => [n.pos, n.m]).sort()) === cur, () => set(q => { q.notes = ns; })); }); }
     else {
       if (isCut(r)) { const g = group(box, 'きざみ方'), m = countOf(r); CUTS.forEach(([n], i) => { const c = cutCells(r.snd, i); opt(g, n + `<div class="mini num">${c.map(x => `<i class="${x === '.' ? '' : 'x'}">${x === '.' ? '' : x}</i>`).join('')}</div>`, c.join('') === cur, () => set(q => { q.cells = [...c]; })); }); }
       const hat = r.id === 'hat', put = c => hat ? c.replace(/X/g, 'H').replace(/x/g, 'h') : c.replace(/[HO]/g, 'X').replace(/h/g, 'x'), add = (g, n, c) => { c = put(c); if (seen.has(c) || !/[^.]/.test(c)) return; seen.add(c); opt(g, n + mini([...c]), c === cur, () => set(q => { q.cells = [...c]; })); };
