@@ -90,7 +90,7 @@ button:disabled { opacity: .3; }
 .play.fxs #xy { display: none; }
 .pad.fx { background: #26335a; border: 2px solid #46598f; color: #dfe7ff; } .pad.fx b { font-size: 15px; white-space: nowrap; } .pad.fx small { font-size: 10px; font-weight: 400; color: #9fb2e6; white-space: nowrap; }
 .pad.fx.held { background: var(--fx); border-color: #fff; }
-.pad .fc { display: none; position: absolute; inset: 0; align-items: center; justify-content: center; font-size: 26px; font-weight: 800; color: #15161a; background: #ffd84d; white-space: nowrap; letter-spacing: -.04em; } .pad.count .fc { display: flex; } .pad.count { z-index: 4; }
+.pad.fx.waiting { border-color: #ffd84d; animation: waiting .5s ease-in-out infinite alternate; } @keyframes waiting { from { background: #26335a; } to { background: #4a4a3c; } }
 .pad.fx { gap: 2px; } .pad.fx svg { width: 24px; height: 24px; color: #8fb0ff; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 /* エフェクトを押している間の絵 */
 .hv { position: absolute; inset: 0; z-index: 3; border-radius: 13px; background: rgba(17,21,38,.93); color: #fff; pointer-events: none; opacity: 0; transition: opacity .1s; overflow: hidden; } .hv.on { opacity: 1; }
@@ -99,7 +99,7 @@ button:disabled { opacity: .3; }
 .bars, .steps { position: absolute; left: 14px; right: 14px; bottom: 16px; height: 66px; display: flex; gap: 4px; align-items: flex-end; } .bars i { flex: 1; border-radius: 3px; background: #2c3866; } .steps { gap: 6px; }
 .steps i { flex: 1; height: 100%; border-radius: 9px; background: #2c3866; color: #9fb2e6; font-style: normal; font-size: 11px; display: flex; align-items: center; justify-content: center; } .bars i.on, .steps i.on { background: #ffd84d; color: #15161a; }
 .dial { position: absolute; right: 16px; top: 50%; width: 152px; height: 152px; margin-top: -76px; }
-.ud h5, .ud p, .ud .num { left: calc(var(--x) + 44px); } .rail { position: absolute; left: var(--x); width: 14px; margin-left: -7px; border-radius: 7px; background: linear-gradient(#5b8cff, #2c3866); } .knob { position: absolute; left: var(--x); width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; border: 4px solid #fff; background: rgba(255,255,255,.3); }
+.hv.down h5, .hv.down p, .hv.down .num { left: calc(var(--x) + 44px); } .rail { position: absolute; left: var(--x); width: 14px; margin-left: -7px; border-radius: 7px; background: linear-gradient(#5b8cff, #2c3866); } .knob { position: absolute; left: var(--x); width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; border: 4px solid #fff; background: rgba(255,255,255,.3); }
 
 /* 重ねる画面 */
 .overlay { position: fixed; inset: 0; z-index: 20; background: var(--bg); }
