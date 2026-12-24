@@ -12,7 +12,7 @@ const NEXT = { hat: ['.', 'H', 'O', 'h'], other: ['.', 'X', 'x'] };
 const kit = id => KITS.find(k => k.id === id);
 
 // ===================== いまの曲（もどせるもの全部） =====================
-let S = null;                       // { song, mine（1から作った曲）, grow（育てている途中の段 1〜5）, bpm, ch（4小節分のコード）, sw, duck, wide, thick, fill（ノリ）, rows: [{ id, notes または cells, snd, on, x, y, vol }] }
+let S = null;                       // { song, mine（1から作った曲）, grow（育てている途中の段 1〜5）, bpm, ch（4小節分のコード）, key・from・name・base（保存のための名札）, sw, duck, wide, thick, fill（ノリ）, rows: [{ id, notes または cells, snd, on, x, y, vol }] }
 let selected = 'lead', fxMode = false, tapMode = false, playing = false, pending = null;
 const past = [];
 const row = id => S.rows.find(r => r.id === id), isTone = r => r.id === 'lead' || r.id === 'bass';
@@ -44,22 +44,35 @@ function songRows(id) {
 const SEED = { song: 'hanabi', bpm: 120, ch: ['Am', 'F', 'C', 'G'], sw: 0, duck: 0.5, thick: 0, fill: false };
 const wideOf = g => clamp((g.room - 0.35) / 5.15 * 0.5 + g.send / 0.9 * 0.5, 0.02, 0.98);
 function origin(id, mine) { const g = kit(id); return { bpm: g.bpm, ch: [...g.ch], sw: g.sw || 0, duck: g.duck || 0, wide: wideOf(g), thick: g.thick || 0, fill: !!g.fill, ...(mine ? { ...SEED, ch: [...SEED.ch] } : {}) }; }
-const songName = () => pending ? kit(pending.id).name : S.mine ? 'わたしの曲' : kit(S.song).name;
+const titleOf = s => s.name || (s.mine ? 'わたしの曲' : kit(s.song).name), songName = () => titleOf(pending ? pending.next || { song: pending.id } : S);
+// 保存のための名札：key＝どの曲か、from＝残した曲の番号、name＝つけた名前、base＝いじる前（残したとき）の中身のしるし
+const newKey = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const bodyOf = s => { const { key, from, name, base, ...x } = s; return JSON.stringify(x); };
+const markOf = s => { let h = 0x811c9dc5; for (const c of bodyOf(s)) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193) >>> 0; return h || 1; };
+const born = s => { s.key = newKey(); s.base = s.mine ? 0 : markOf(s); return s; }, touched = s => markOf(s) !== s.base;      // touched：まだ残していない中身があるか
 function applySong(id) {
   const old = S && !S.mine ? S.rows : [], rows = songRows(id);                 // 1から作った曲からは、何も持ちこまない（←で戻れる）
   rows.forEach(r => { const o = old.find(x => x.id === r.id); if (o && (o.snd.card || o.snd.perc)) { r.snd = o.snd; r.vol = o.vol; r.x = o.x; r.y = o.y; } });
-  S = { song: id, ...origin(id), rows: [...rows, ...old.filter(r => !INFO[r.id])] };
+  S = born({ song: id, ...origin(id), rows: [...rows, ...old.filter(r => !INFO[r.id])] });
 }
 async function chooseSong(id) {
-  if (id === S.song && !pending && !S.mine) { toast('いま「' + kit(id).name + '」です'); return; }
+  if (id === S.song && !pending && !S.mine && !S.from) { toast('いま「' + kit(id).name + '」です'); return; }
   $('songBtn').classList.add('wait'); pending = { id, ready: false }; $('songName').textContent = songName();
   const me = pending; await Promise.all([SND.loadSong(id), ...S.rows.filter(r => r.snd.fx).map(r => loadSnd(r.snd, r.id, kit(id).ch))]); if (pending !== me) return;
   me.ready = true; if (!playing) commitSong(); else toast('次の小節から「' + songName() + '」');
 }
+// 残した曲・つづきを開く。なくなった録音を使っている行は、曲の音に替える
+const mend = s => { let n = 0; for (const r of s.rows) if (r.snd.card && !SND.cards.has(r.snd.card)) { n++; r.snd = own(s.song)[r.id] || { perc: 'rim' }; if (r.was) { r.cells = r.was; delete r.was; } } return n; };
+const loadAll = s => Promise.all([SND.loadSong(s.song), ...s.rows.map(r => loadSnd(r.snd, r.id, s.ch))]);
+const LOST = 'なくなった録音の行は、曲の音に替えました';
+async function openSong(next) {
+  const lost = mend(next), me = pending = { id: next.song, next, ready: false }; $('songBtn').classList.add('wait'); $('songName').textContent = songName();
+  await loadAll(next); if (pending !== me) return; me.ready = true; if (!playing) commitSong(); else toast('次の小節から「' + songName() + '」'); if (lost) toast(LOST, 3000);
+}
 // なくなる行の音は、すぐ消す
 const hushExtras = () => { for (const r of S.rows) if (!INFO[r.id]) strip(r).on.gain.setTargetAtTime(0, ctx.currentTime, 0.01); };
 function commitSong() {
-  const { id } = pending; setTap(tapMode && !S.grow); pending = null; for (const k in lastCard) if (lastCard[k].robo) lastCard[k].off(playing ? nextT : ctx.currentTime, 0.04); remember(); closeChords(); if (S.mine) hushExtras(); applySong(id); if (!row(selected)) selected = 'lead'; $('songBtn').classList.remove('wait'); setupSong(); drawAll();
+  const { id, next } = pending; setTap(tapMode && !S.grow && !(next && next.grow)); if (next && next.grow) fxMode = false; pending = null; for (const k in lastCard) if (lastCard[k].robo) lastCard[k].off(playing ? nextT : ctx.currentTime, 0.04); remember(); closeChords(); if (S.mine || next) hushExtras(); if (next) S = next; else applySong(id); if (!row(selected)) selected = 'lead'; $('songBtn').classList.remove('wait'); setupSong(); drawAll();
   SND.forget(new Set(S.rows.map(r => r.snd.song).filter(Boolean))); SND.keepRobo(new Set(S.rows.map(r => r.snd.card)));
 }
 async function undo() {
@@ -602,10 +615,22 @@ const noteCells = ns => { const a = Array(16).fill('.'); ns.forEach(n => { for (
 const cardsNew = () => [...SND.cards.values()].sort((a, b) => b.created - a.created);
 
 function songSheet() {
-  sheet('曲をえらぶ', S.mine ? 'できている曲に替わります。「わたしの曲」へは、←でもどせます。' : '5つの行と、コードやノリが、次の小節から変わります。足した行と、録った音に替えた行の音はそのまま残ります。', box => {
-    opt(group(box, null, 'g1'), '1から作る<small>音を1つ録って、曲に育てる</small>', false, openTake, 'fresh');
-    const g = group(box); KITS.forEach(k => opt(g, `${k.fresh ? '<em>新しい</em>' : ''}${k.name}<small>${k.genre}・${k.bpm}<br>${k.about}</small>`, k.id === S.song && !S.mine, () => { closeSheet(); chooseSong(k.id); }));
+  keepNow(); const kept = boxOf('songs'), autos = boxOf('autos').filter(a => a.id !== S.key), t = touched(S), from = kept.find(r => r.id === S.from);
+  sheet('曲をえらぶ', '', box => {
+    const n = document.createElement('div'); n.className = 'nowbox'; n.innerHTML = `<div><small>${from ? t ? '残したあとで、いじった曲' : '残してある曲' : 'いま作っている曲'}</small><b></b></div>`; n.querySelector('b').textContent = titleOf(S); box.appendChild(n);
+    if (!from || t) { const b = document.createElement('button'); b.textContent = '残す'; b.id = 'keepBtn'; b.addEventListener('click', askKeep); n.appendChild(b); }
+    const list = (title, recs, menu) => { if (!recs.length) return; const g = group(box, title, 'g1 songs'); recs.forEach(r => savedRow(g, r, menu)); };
+    list(`残した曲（${kept.length}）`, kept, keptMenu); list('自動で残った曲（新しい3つまで）', autos, autoMenu);
+    opt(group(box, '新しく始める', 'g1'), '1から作る<small>音を1つ録って、曲に育てる</small>', false, openTake, 'fresh');
+    const g = group(box, 'できている曲'); KITS.forEach(k => opt(g, `${k.fresh ? '<em>新しい</em>' : ''}${k.name}<small>${k.genre}・${k.bpm}<br>${k.about}</small>`, k.id === S.song && !S.mine && !S.from, () => { closeSheet(); chooseSong(k.id); }));
+    if (!S.mine) { const p = document.createElement('p'); p.className = 'note'; p.textContent = 'できている曲に替えても、足した行と、録った音に替えた行の音は、そのまま残ります。'; box.appendChild(p); }
   });
+}
+// 残した曲の1つ：名前・日づけ・リズムの絵。タップで開く、「…」で名前を変える・消す
+function savedRow(g, r, menu) {
+  const s = JSON.parse(r.s), row = ['kick', 'hat', 'snare'].map(id => s.rows.find(q => q.id === id)).find(q => q && q.cells.some(c => c !== '.')) || s.rows.find(q => q.id === 'lead'), d = new Date(r.at), el = document.createElement('div'); el.className = 'sv';
+  const b = opt(el, `<b></b><small>${d.getMonth() + 1}月${d.getDate()}日・はやさ${s.bpm}</small>` + mini(row.cells || noteCells(row.notes)), r.id === S.from, () => { closeSheet(); openSong(menu === keptMenu ? { ...s, key: newKey(), from: r.id, name: r.name, base: markOf(s) } : s); }); b.querySelector('b').textContent = r.name; b.style.setProperty('--c', INFO[row.id][1]);
+  const m = document.createElement('button'); m.className = 'more'; m.textContent = '…'; m.setAttribute('aria-label', '名前を変える・消す'); m.addEventListener('click', () => menu(r)); el.appendChild(m); g.appendChild(el);
 }
 // 声を変える：もとの声 ／ ロボ（もとの声は消えない）
 const voice = (id, fx, cut) => ({ card: id, ...(fx ? { fx } : {}), ...(cut ? { cut: true } : {}) });
@@ -692,7 +717,7 @@ function useSheet(c, quiet) {
 function pocketSheet() {
   sheet('録った音', 'タップすると、鳴らしてから使い道を選べます。このiPhoneの中だけに保存されています。', box => {
     const cs = cardsNew(); if (!cs.length) { opt(group(box, null, 'g1'), '<small>まだありません。赤い「音をとる」を押している間だけ録音します</small>', false, closeSheet); return; }
-    cs.forEach(c => { const l = document.createElement('div'); l.className = 'line'; opt(l, `${c.name}<small>${c.buffer.duration.toFixed(1)}秒</small>`, false, () => useSheet(c)); const x = document.createElement('button'); x.className = 'x'; x.textContent = '✕'; x.addEventListener('click', () => { if (S.rows.some(r => r.snd.card === c.id)) { toast('いま使っている音は消せません'); return; } SND.drop(c.id); drawTop(); pocketSheet(); }); l.appendChild(x); box.appendChild(l); });
+    cs.forEach(c => { const l = document.createElement('div'); l.className = 'line'; opt(l, `${c.name}<small>${c.buffer.duration.toFixed(1)}秒</small>`, false, () => useSheet(c)); const x = document.createElement('button'); x.className = 'x'; x.textContent = '✕'; x.addEventListener('click', () => { if (S.rows.some(r => r.snd.card === c.id)) { toast('いま使っている音は消せません'); return; } const use = usedIn(c.id); if (use) { toast('「' + use + '」で使っているので消せません', 2600); return; } SND.drop(c.id); drawTop(); pocketSheet(); }); l.appendChild(x); box.appendChild(l); });
   });
 }
 
@@ -713,7 +738,7 @@ function openTake() { if (rec) return; if (playing) stop(); closeSheet(); closeC
 // 録った音から、曲を始める
 async function growFrom(c) {
   const again = S.grow && !past.length, start = $('start'); if (!start && !again) remember(); if (!start) hushExtras(); setTap(false); pending = null; $('songBtn').classList.remove('wait'); fxMode = false;
-  S = { song: SEED.song, mine: true, grow: 1, ...origin(SEED.song, true), rows: GROW.map(g => ({ id: g.id, on: true, x: 1, y: 0, vol: g.vol || 1, snd: voice(c.id, g.fx), ...(g.id === 'bass' || g.id === 'lead' ? { notes: [] } : { cells: Array(16).fill('.') }) })) };
+  const key = S.key; S = born({ song: SEED.song, mine: true, grow: 1, ...origin(SEED.song, true), rows: GROW.map(g => ({ id: g.id, on: true, x: 1, y: 0, vol: g.vol || 1, snd: voice(c.id, g.fx), ...(g.id === 'bass' || g.id === 'lead' ? { notes: [] } : { cells: Array(16).fill('.') }) })) }); if (again) S.key = key;
   Object.assign(row('hat'), typeOf(GROW[0], c.buffer.duration > 0.9 ? 2 : 0)); selected = 'hat'; setupSong(); drawAll(); $('take').classList.add('hidden'); if (start) start.remove();
   SND.loadSong(SEED.song); if (!playing) play();
 }
@@ -745,9 +770,54 @@ function drawGrow() {
   $('growNext').textContent = n < GROW.length ? `つぎを足す（${rowName(GROW[n].id)}）→` : 'できた！ じゆうに遊ぶ →';
 }
 
+// ===================== 曲の保存（この端末の中だけ） =====================
+// now＝つづき（自動）、songs＝残した曲、autos＝残さないまま別の曲に移ったときに、自動で残した曲
+const BOX = { now: 'mugbeat-now', songs: 'mugbeat-songs', autos: 'mugbeat-autos' };
+function boxOf(k) { try { const v = JSON.parse(localStorage.getItem(BOX[k])); return k === 'now' ? v : Array.isArray(v) ? v : []; } catch (e) { return k === 'now' ? null : []; } }
+let full = false;
+function putBox(k, v) { try { localStorage.setItem(BOX[k], JSON.stringify(v)); full = false; return true; } catch (e) { if (!full) toast('このiPhoneに保存できませんでした', 3000); full = true; return false; } }
+let held = (() => { const v = boxOf('now'); try { return v && kit(JSON.parse(v.s).song) ? v : null; } catch (e) { return null; } })();
+const usedIn = card => { const r = [...boxOf('songs'), ...boxOf('autos')].find(r => r.s.includes('"' + card + '"')); return r ? r.name : held && held.s.includes('"' + card + '"') && !$('start') && JSON.parse(held.s).key !== S.key ? titleOf(JSON.parse(held.s)) : ''; };
+// いまの曲を「つづき」に書く。できている曲を聞いているだけの間は、前のつづきを消さない。いじった曲から別の曲へ移ったら、前の曲は自動で残す
+function keepNow() {
+  if ($('start')) return; const s = JSON.stringify(S); if (held && held.s === s) return;
+  const old = held && JSON.parse(held.s); if (old && old.key !== S.key && touched(old)) { if (!touched(S) && !S.from) return; const mark = markOf(old); if (!boxOf('songs').some(r => markOf(JSON.parse(r.s)) === mark)) putBox('autos', [{ id: old.key, name: titleOf(old), at: held.at, s: held.s }, ...boxOf('autos').filter(r => r.id !== old.key && markOf(JSON.parse(r.s)) !== mark)].slice(0, 3)); }
+  held = { s, at: Date.now() }; putBox('now', held);
+}
+setInterval(keepNow, 800); window.addEventListener('pagehide', keepNow);
+// 名札だけを変える。←で戻ったあとも、同じ曲だとわかるようにする
+function tag(key, o) { if (S.key === key) Object.assign(S, o); past.forEach((p, i) => { const q = JSON.parse(p); if (q.key === key) past[i] = JSON.stringify(Object.assign(q, o)); }); drawTop(); }
+function keep(id, name) {
+  const recs = boxOf('songs'), o = { from: id, name, base: markOf(S) }, rec = { id, name, at: Date.now(), s: JSON.stringify({ ...S, ...o }) };
+  if (!putBox('songs', [rec, ...recs.filter(r => r.id !== id)])) return; putBox('autos', boxOf('autos').filter(r => r.id !== S.key)); tag(S.key, o); keepNow(); closeAsk(); songSheet(); toast('「' + name + '」を残しました');
+}
+function askKeep() {
+  const old = boxOf('songs').find(r => r.id === S.from), fresh = () => askName('この曲を残す', '名前をつけてね。残した曲は、あとでいじっても変わりません。', newName(), '残す', name => keep('s' + newKey(), name)); if (!old) { fresh(); return; }
+  ask('この曲を残す', '前に残した曲を、いじったものです。', [['「' + old.name + '」に上書きする', () => keep(old.id, old.name), 'y'], ['新しく残す（前のも、とっておく）', fresh], ['やめる', closeAsk]]);
+}
+function newName() { const had = new Set(boxOf('songs').map(r => r.name)), base = S.mine ? 'わたしの曲' : kit(S.song).name + (touched(S) ? '（いじった）' : ''); let n = 1, v = base; while (had.has(v)) v = base + ' ' + ++n; return v; }
+const setRec = (k, id, f) => { const l = boxOf(k), i = l.findIndex(r => r.id === id); if (i < 0) return; const r = f(l[i]); if (r) l[i] = r; else l.splice(i, 1); putBox(k, l); };
+function keptMenu(r) {
+  ask(r.name, '', [['名前を変える', () => askName('名前を変える', '', r.name, '変える', name => { setRec('songs', r.id, q => ({ ...q, name, s: JSON.stringify({ ...JSON.parse(q.s), name }) })); if (S.from === r.id) tag(S.key, { name }); closeAsk(); songSheet(); })], ['消す', () => askDrop(r, 'songs'), 'red'], ['やめる', closeAsk]]);
+}
+function autoMenu(r) {
+  ask(r.name, '残さないまま別の曲に移ったので、自動で残しました。新しい3つより古いものは消えます。', [['名前をつけて残す', () => askName('この曲を残す', '名前をつけてね。', r.name, '残す', name => { const id = 's' + newKey(), q = { ...JSON.parse(r.s), from: id, name }; q.base = markOf(q); if (!putBox('songs', [{ id, name, at: r.at, s: JSON.stringify(q) }, ...boxOf('songs')])) return; setRec('autos', r.id, () => null); closeAsk(); songSheet(); toast('「' + name + '」を残しました'); }), 'y'], ['消す', () => askDrop(r, 'autos'), 'red'], ['やめる', closeAsk]]);
+}
+const askDrop = (r, k) => ask('「' + r.name + '」を消す？', '消すと、もとに戻せません。', [['やめる', closeAsk], ['消す', () => { setRec(k, r.id, () => null); if (S.from === r.id) tag(S.key, { from: null, base: 0 }); closeAsk(); songSheet(); toast('消しました'); }, 'red']], true);
+// 小さい板：聞く・名前を入れる
+const closeAsk = () => { $('ask').classList.add('hidden'); if (document.activeElement) document.activeElement.blur(); };
+function ask(title, note, buttons, side) {
+  $('askTitle').textContent = title; $('askNote').textContent = note; $('askIn').classList.add('hidden'); const box = $('askBtns'); box.innerHTML = ''; box.className = side ? 'side' : '';
+  for (const [t, f, c] of buttons) { const b = document.createElement('button'); b.textContent = t; b.className = c || ''; b.addEventListener('click', f); box.appendChild(b); } $('ask').classList.remove('hidden');
+}
+function askName(title, note, value, yes, done) {
+  const go = () => done($('askIn').value.trim().slice(0, 20) || value); ask(title, note, [['やめる', closeAsk], [yes, go, 'y']], true); const el = $('askIn'); el.classList.remove('hidden'); el.value = value; el.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) go(); }; el.focus(); el.select();
+}
+$('ask').addEventListener('click', e => { if (e.target === $('ask')) closeAsk(); }); $('askIn').addEventListener('blur', () => window.scrollTo(0, 0));
+
 // ===================== つなぐ =====================
 const resume = async () => { if (ctx && ctx.state !== 'running') { try { await ctx.resume(); } catch (e) {} } };
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { resume(); return; } endAll(); letGo(); if (playing) stop(); });      // 裏に回ると時計が遅くなって音が乱れるので、止める
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { resume(); return; } keepNow(); endAll(); letGo(); if (playing) stop(); });      // 裏に回ると時計が遅くなって音が乱れるので、止める
 window.addEventListener('pageshow', resume); window.addEventListener('blur', () => { endAll(); letGo(); }); document.addEventListener('touchend', resume, { passive: true });
 $('play').addEventListener('click', () => playing ? stop() : play()); $('songBtn').addEventListener('click', songSheet); $('undo').addEventListener('click', undo); $('pocketBtn').addEventListener('click', pocketSheet); $('shClose').addEventListener('click', closeSheet);
 $('chSound').addEventListener('click', () => soundSheet(row(selected))); $('chBeat').addEventListener('click', () => beatSheet(row(selected))); $('addRow').addEventListener('click', addSheet);
@@ -768,7 +838,7 @@ $('fill').addEventListener('click', () => { remember(); S.fill = !S.fill; if (!S
 
 // はじめの曲は、開くたびにランダム（前回と同じ曲は続けない）。?song= で決めることもできる
 const opening = (() => { const q = new URLSearchParams(location.search).get('song'); if (KITS.some(k => k.id === q)) return q; let last = null; try { last = localStorage.getItem('mugbeat-last'); } catch (e) {} const l = KITS.filter(k => k.id !== last), id = l[Math.floor(Math.random() * l.length)].id; try { localStorage.setItem('mugbeat-last', id); } catch (e) {} return id; })();
-SND.onError = report; SND.start(); const first = SND.loadSong(opening); applySong(opening);
+SND.onError = report; SND.start(); if (held) for (const q of [{ song: JSON.parse(held.s).song }, ...JSON.parse(held.s).rows.map(r => r.snd)]) if (!q.card) SND.load(q); const first = SND.loadSong(opening); applySong(opening);
 // 音の部屋は、はじめのタップの中で作る（iPhoneの決まり）。1回だけ
 let awake = null, leaving = false;
 const wake = () => awake || (awake = (async () => {
@@ -777,5 +847,7 @@ const wake = () => awake || (awake = (async () => {
 })());
 $('startBtn').addEventListener('click', async () => { if (leaving) return; leaving = true; $('startBtn').classList.add('wait'); await Promise.all([first, wake()]); setupSong(); drawAll(); $('start').remove(); });
 $('startGrow').addEventListener('click', async () => { if (leaving) return; await wake(); openTake(); });
+if (held) { $('startCont').classList.remove('hidden'); $('contName').textContent = titleOf(JSON.parse(held.s)); }
+$('startCont').addEventListener('click', async () => { if (leaving) return; leaving = true; $('startCont').classList.add('wait'); await wake(); const next = JSON.parse(held.s), lost = mend(next); await loadAll(next); S = next; setupSong(); drawAll(); $('start').remove(); if (lost) toast(LOST, 3000); });
 window.__m = { get S() { return S; }, get ctx() { return ctx; }, get playing() { return playing; }, get bar() { return bar; }, get pending() { return pending; }, fx, voices, end: () => ceiling, useSheet, chooseSong, strips, row, undo, growFrom };
 })();

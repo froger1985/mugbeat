@@ -7,11 +7,12 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#15161a">
 <title>Mugbeat</title>
-<link rel="stylesheet" href="style.css?v=14">
+<link rel="stylesheet" href="style.css?v=15">
 </head>
 <body>
 <div id="start" class="overlay">
   <div class="start-title">Mugbeat</div>
+  <button id="startCont" class="start-btn cont hidden"><span><em>つづきから</em><b id="contName"></b><small>さっきの所から、そのまま続ける</small></span><i>▶</i></button>
   <button id="startBtn" class="start-btn song">曲で遊ぶ<small>できている曲を、いじって遊ぶ</small></button>
   <button id="startGrow" class="start-btn grown">1から作る<small>音を1つ録って、曲に育てる</small></button>
   <p class="start-note">音が出ないときは、マナーモードを切ってね</p>
@@ -91,13 +92,23 @@
   <div id="shBody"></div>
 </div>
 
+<!-- 聞く・名前を入れる、小さい板 -->
+<div id="ask" class="hidden">
+  <div class="askbox">
+    <h2 id="askTitle"></h2>
+    <p id="askNote"></p>
+    <input id="askIn" type="text" maxlength="20" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done">
+    <div id="askBtns"></div>
+  </div>
+</div>
+
 <script src="../songs/dsp.js?v=5"></script>
 <script src="../songs/simple.js?v=5"></script>
 <script src="../songs/kits.js?v=5"></script>
 <script src="../songs/gains.js?v=5"></script>
 <script src="../songs/pitch.js?v=5"></script>
 <script src="sound.js?v=6"></script>
-<script src="app.js?v=17"></script>
+<script src="app.js?v=18"></script>
 <script src="../proto/nozoom.js?v=1"></script>
 </body>
 </html>
