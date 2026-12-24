@@ -98,7 +98,7 @@ button:disabled { opacity: .3; }
 .opt { min-height: 52px; padding: 7px 8px; font-size: 13px; font-weight: 700; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border: 2px solid transparent; text-align: center; touch-action: pan-y; }
 .opt small { font-size: 10.5px; font-weight: 400; color: var(--sub); line-height: 1.35; } .opt.on { border-color: #ffd84d; } .opt.big { min-height: 66px; font-size: 15px; color: #15161a; background: var(--c); } .opt.big small { color: rgba(0,0,0,.65); }
 .opt em { font-style: normal; font-size: 9px; background: #ffd84d; color: #15161a; border-radius: 6px; padding: 1px 6px; }
-.opt.danger { color: #ff8a8d; } .opt.wait { animation: optw .35s infinite alternate; } @keyframes optw { to { opacity: .4; } }
+.opt.danger { color: #ff8a8d; } .opt.to { color: var(--c); } .opt.wait { animation: optw .35s infinite alternate; } @keyframes optw { to { opacity: .4; } }
 .mini { display: grid; grid-template-columns: repeat(16, 1fr); gap: 1px; width: 100%; height: 13px; } .mini i { background: #3a3d48; border-radius: 1px; } .mini i.x { background: var(--c, #ffd84d); } .mini i.w { background: color-mix(in srgb, var(--c, #ffd84d) 50%, #3a3d48); }
 .volrow { display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--sub); } .volrow input { flex: 1; height: 44px; accent-color: #ffd84d; }
 .line { display: flex; gap: 6px; align-items: center; margin-bottom: 7px; } .line .opt { flex: 1; min-height: 50px; } .line .x { width: 48px; height: 50px; color: var(--sub); }

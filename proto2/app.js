@@ -421,11 +421,34 @@ function songSheet() { sheet('曲をえらぶ', '5つの行とはやさが、次
 // 声を変える：もとの声 ／ ロボ（もとの声は消えない）
 const voice = (id, fx) => fx ? { card: id, fx } : { card: id };
 function fxPick(g, now, f) { opt(g, 'もとの声<small>録ったまま</small>', !now, b => f(null, b)); opt(g, 'ロボ<small>曲の和音で歌う声になる</small>', now === 'robo', b => f('robo', b)); }
-async function setSound(r, snd, b) { if (b) b.classList.add('on', 'wait'); const id = r.id; await loadSnd(snd, id); const q = row(id); if (!q) return; remember(); if ((INFO[id] || snd.card) && !(snd.card && q.snd.card === snd.card)) q.vol = 1; q.snd = snd; applyRow(q); drawRow(q); drawBar(); if (!fxMode && !isTone(q)) drawPads(); if (!playing) isTone(q) ? hear(q, q.notes[0] || read(kit(S.song)[id])[0]) : playHit(q, 'X', ctx.currentTime); soundSheet(q); }
+async function setSound(r, snd, b) { if (b) b.classList.add('on', 'wait'); const id = r.id; await loadSnd(snd, id); const q = row(id); if (!q) return; remember(); if ((INFO[id] || snd.card) && !(snd.card && q.snd.card === snd.card)) q.vol = 1; q.snd = snd; applyRow(q); drawRow(q); drawBar(); if (!fxMode && !isTone(q)) drawPads(); sample(q); soundSheet(q); }
+const sample = q => { if (!playing) isTone(q) ? hear(q, q.notes[0] || read(kit(S.song)[q.id])[0]) : playHit(q, 'X', ctx.currentTime); };
+// 録った音を、ほかの行へ移す。元の行は曲の音に戻る（足した行なら、なくなる）。
+// 続けて選び直したときは、移す前からやり直すので、通りすぎた行は元のまま
+let moved = null;
+async function moveTo(from, to, b) {
+  const cur = JSON.stringify(S), again = moved && moved.after === cur ? moved : null, base = again ? again.base : cur, home = again ? again.home : from, next = JSON.parse(base), src = next.rows.find(r => r.id === home), snd = src.snd;
+  let id = to;
+  if (to === (INFO[home] ? home : 'new')) id = home;                         // 元の行に戻す
+  else {
+    if (to === 'new') { id = ['x1', 'x2', 'x3'].find(x => !next.rows.some(r => r.id === x)); if (!id) { toast('足せるのは' + MAX_EXTRA + '行までです'); return; } next.rows.push({ id, on: true, x: 1, y: 0, vol: 1, snd, cells: [...'X...............'] }); }
+    else Object.assign(next.rows.find(r => r.id === to), { snd, vol: 1, on: true });
+    if (INFO[home]) Object.assign(src, { snd: own(next.song)[home], vol: 1 }); else next.rows = next.rows.filter(r => r.id !== home);
+  }
+  b.classList.add('on', 'wait'); await Promise.all(next.rows.map(r => loadSnd(r.snd, r.id, next.song))); if (JSON.stringify(S) !== cur) return;
+  if (id === home) { past.pop(); moved = null; } else if (!again) remember();
+  for (const r of S.rows) if (!next.rows.some(x => x.id === r.id)) strip(r).on.gain.setTargetAtTime(0, ctx.currentTime, 0.01);
+  S = next; if (id !== home) moved = { base, home, after: JSON.stringify(S) }; selected = id; drawAll(); sample(row(id)); soundSheet(row(id));
+  toast(id === home ? '元の行に戻しました' : (to === 'new' ? '新しい行' : INFO[to][0]) + 'に移しました', 1500);
+}
 function soundSheet(r) {
   const top = $('sheet').classList.contains('hidden') ? 0 : $('shBody').scrollTop, same = (a, b) => a.song === b.song && a.card === b.card && a.perc === b.perc && a.c === b.c;
   sheet(nameOf(r) + 'の音', 'タップすると、鳴らしながら替えられます。', box => {
     box.style.setProperty('--c', colorOf(r)); const v = document.createElement('div'); v.className = 'volrow'; v.innerHTML = '大きさ<input type="range" min="0" max="2" step="0.05">'; const inp = v.querySelector('input'); inp.value = r.vol; inp.addEventListener('pointerdown', remember); inp.addEventListener('input', () => { const q = row(r.id); q.vol = +inp.value; applyRow(q); }); box.appendChild(v);
+    if (r.snd.card) {
+      const g = group(box, '鳴らす行（タップで移せる）', 'g3'), to = (id, name, c) => { const on = INFO[r.id] ? r.id === id : id === 'new', b = opt(g, name, on, q => { if (!on) moveTo(r.id, id, q); }, 'to'); b.style.setProperty('--c', c); };
+      ROWS.forEach(k => to(k, INFO[k][0], INFO[k][1])); to('new', INFO[r.id] ? '＋ 新しい行' : '足した行', '#7be0a4');
+    }
     if (r.snd.card) fxPick(group(box, '声を変える'), r.snd.fx, (fx, b) => setSound(r, voice(r.snd.card, fx), b));
     const cs = cardsNew(); if (cs.length) { const g = group(box, '録った音', 'g3'); cs.forEach(c => opt(g, c.name, same(r.snd, { card: c.id }), b => setSound(r, voice(c.id, r.snd.fx), b))); }
     const songs = (title, c) => { const g = group(box, title, 'g3'); KITS.forEach(k => { const snd = { song: k.id, c }; opt(g, k.name, same(r.snd, snd), b => setSound(r, snd, b)); }); };
