@@ -385,7 +385,7 @@ function drawPads() {
   }
   const ex = S.rows.filter(x => !INFO[x.id]);
   for (let i = 0; i < 3; i++) { const x = ex[i]; if (x) pad('has', nameOf(x), colorOf(x), () => { tapHit(row(x.id), 'X'); return null; }); else pad('none', i === ex.length ? '＋足すと<br>ここに入る' : ''); }
-  pad('none', ''); const h = (n, id, c) => pad('has', n, INFO[id][1], () => { tapHit(row(id), c); return null; }); h('キック', 'kick', 'X'); h('スネア', 'snare', 'X'); h('チッ', 'hat', 'H'); h('チー', 'hat', 'O');
+  pad('none', ''); const h = (n, id, c) => pad('has', n, INFO[id][1], () => { tapHit(row(id), c); return null; }); h('キック', 'kick', 'X'); h('スネア', 'snare', 'X'); h('ハイハット<small>短い</small>', 'hat', 'H'); h('ハイハット<small>長い</small>', 'hat', 'O');
 }
 function fxPads(box) {
   const guide = document.createElement('div'); guide.className = 'guide'; guide.innerHTML = '<div class="gx"></div><div class="gy"></div><div class="lx"></div><div class="ly"></div><div class="gd"></div>';
@@ -501,7 +501,7 @@ function pocketSheet() {
 
 // ===================== つなぐ =====================
 const resume = async () => { if (ctx && ctx.state !== 'running') { try { await ctx.resume(); } catch (e) {} } };
-document.addEventListener('visibilitychange', () => { if (document.hidden) { endAll(); letGo(); } else resume(); }); window.addEventListener('pageshow', resume); window.addEventListener('blur', () => { endAll(); letGo(); }); document.addEventListener('touchend', resume, { passive: true });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { resume(); return; } endAll(); letGo(); if (playing) stop(); });      // 裏に回ると時計が遅くなって音が乱れるので、止める window.addEventListener('pageshow', resume); window.addEventListener('blur', () => { endAll(); letGo(); }); document.addEventListener('touchend', resume, { passive: true });
 $('play').addEventListener('click', () => playing ? stop() : play()); $('songBtn').addEventListener('click', songSheet); $('undo').addEventListener('click', undo); $('pocketBtn').addEventListener('click', pocketSheet); $('shClose').addEventListener('click', closeSheet);
 $('chSound').addEventListener('click', () => soundSheet(row(selected))); $('chBeat').addEventListener('click', () => beatSheet(row(selected))); $('addRow').addEventListener('click', addSheet);
 $('fxBtn').addEventListener('click', () => { fxMode = !fxMode; if (fxMode) setTap(false); drawPads(); });      // エフェクトの間はたたけないので、記録も切る

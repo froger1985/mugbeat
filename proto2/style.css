@@ -69,6 +69,7 @@ button:disabled { opacity: .3; }
 .pad { position: relative; border-radius: 13px; background: var(--panel); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; font-weight: 700; color: rgba(0,0,0,.72); touch-action: none; text-align: center; overflow: hidden; }
 .pad.has { background: var(--c); } .pad.key { font-size: 19px; background: color-mix(in srgb, var(--c) 78%, #777); } .pad.key.do { background: color-mix(in srgb, var(--c) 78%, #000); }
 .pad.on { filter: brightness(1.4); outline: 3px solid #fff; outline-offset: -3px; } .pad.hit { filter: brightness(1.4); }
+.pad.has small { font-size: 10px; font-weight: 700; opacity: .8; } .pad.has:has(small) { font-size: 10.5px; letter-spacing: -.03em; white-space: nowrap; }
 .pad.none { color: var(--sub); font-weight: 400; font-size: 10px; }
 #xy { flex: 0 0 104px; position: relative; border-radius: 14px; background: var(--panel); border: 2px solid var(--c); touch-action: none; overflow: hidden; }
 #xy i { position: absolute; font-style: normal; font-size: 10px; color: var(--sub); pointer-events: none; }
