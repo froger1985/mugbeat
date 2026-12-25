@@ -1,0 +1,15 @@
+/* 試し版だけ：上の細い帯（聞き比べ・◎○✕・つぎの曲）と、曲の一覧の印。本番版に移すときに消す */
+:root { --jh: 44px; }
+#app { margin-top: calc(var(--jh) + var(--sat)); height: calc(100% - var(--jh) - var(--sat)); --sat: 0px; }
+#judge { position: fixed; left: 0; right: 0; top: 0; height: calc(var(--jh) + var(--sat)); padding: var(--sat) 8px 0; display: flex; align-items: center; gap: 7px; background: var(--w); color: var(--k); touch-action: none; }
+#judge button { height: 32px; border-radius: 9px; font-size: 13px; font-weight: 900; white-space: nowrap; position: relative; }
+#judge button::before { content: ''; position: absolute; inset: -6px -1px; }                 /* 見た目より少し広く押せる */
+#judge .ab { flex: 1 1 auto; display: grid; grid-template-columns: 1fr 1fr; padding: 2px; border-radius: 11px; background: var(--p2); }
+#judge .ab button { height: 30px; } #judge .ab .on { background: #fff; box-shadow: 0 1px 3px #0003; } #judge .ab button:not(.on) { color: var(--m); }
+#judge .rt { flex: none; display: flex; gap: 4px; } #judge .rt button { width: 32px; display: grid; place-items: center; background: var(--p); color: var(--m); } #judge .rt svg, .mark svg { width: 18px; height: 18px; } #judge .rt .on { background: var(--k); color: #fff; }
+#judge .nx { flex: none; padding: 0 10px; background: var(--k); color: #fff; }
+#judge.none .ab, #judge.none .rt { opacity: .3; pointer-events: none; }
+/* 曲の一覧 */
+.sg .mark { position: absolute; left: 4px; top: 0; color: var(--r); }
+.jhead { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; } .jhead p { flex: 1; margin: 0; font-size: 11.5px; line-height: 1.6; color: var(--m); } .jhead button { flex: none; height: 42px; padding: 0 16px; border-radius: 21px; background: var(--k); color: #fff; font-size: 13.5px; font-weight: 900; }
+.jtext { grid-column: 1 / -1; width: 100%; height: 110px; font: inherit; font-size: 16px; border: 2px solid var(--k); border-radius: 12px; padding: 8px; -webkit-user-select: text; user-select: text; }

@@ -6,6 +6,7 @@
 bash tools/test/run.sh                               # Chromium で全部（2〜3分）
 bash tools/test/run.sh webkit                        # WebKit（Safariと同じ種類）で
 bash tools/test/run.sh "play.js fx 375 548"          # 1つだけ（幅375・高さ548）
+APP=try bash tools/test/run.sh "play.js base"        # 試し版（try/）で。保存の入れ物が違うので make.js songs・edge.js share は対象外
 ```
 
 | ファイル | 試すこと |
