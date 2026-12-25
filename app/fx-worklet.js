@@ -69,7 +69,7 @@ class Grab extends AudioWorkletProcessor {
     return at;
   }
   // ちぢめる：押した瞬間の直前の1拍を 1/div にして、その中のいちばん鳴っている所をくり返す
-  setLen(div) { this.len = Math.min(this.N - 1, Math.max(64, Math.floor(this.beat / div))); this.from = this.loudest(this.end - Math.max(this.beat, this.len), this.end - this.len, this.len, this.len); this.k = 0; }
+  setLen(div) { this.len = Math.min(this.N - 1, Math.max(64, Math.floor(this.beat / div))); this.from = this.loudest(this.end - Math.max(this.beat, this.len), this.end - this.len, this.len, this.len); this.k = 0; this.port.postMessage({ loop: [currentTime - (this.w - this.from) / sampleRate, this.len / sampleRate] }); }
   process(inputs, outputs) {
     const inp = inputs[0], out = outputs[0], n = out[0].length, R = this.R, up = 1 / (sampleRate * 0.004);
     for (let i = 0; i < n; i++) {

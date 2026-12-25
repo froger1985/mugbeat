@@ -4,7 +4,7 @@
 (() => {
 'use strict';
 const M = window.MUG, D = document, $ = (s, r = D) => r.querySelector(s), $$ = (s, r = D) => [...r.querySelectorAll(s)];
-const { clamp, KITS, INFO, PERC, BEATS, CUTS, CHORD, FLOW, GROW, KANA, WOB, DIV, PERC_BEAT, FULL, row, isTone, isCut, nameOf, store } = M;
+const { clamp, KITS, INFO, PERC, BEATS, CUTS, CHORD, FLOW, GROW, KANA, WOB, PERC_BEAT, FULL, row, isTone, isCut, nameOf, store } = M;
 const { draw, ware, mug, logo, pen, refit, tall, line, RED } = window.PICS, TAU = Math.PI * 2;
 const h = (t, c, html) => { const e = D.createElement(t); if (c) e.className = c; if (html != null) e.innerHTML = html; return e; };
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -19,13 +19,13 @@ const colorOf = r => r.snd.song ? r.snd.song === S().song && !S().mine ? 'var(--
 // ===================== ひとことの文 =====================
 // [名前, 何が起きるか]。| は、折り返してよい所
 const SAY = {
-  lead: ['メロディ', '歌うところ。|いちばん耳に残る音'], bass: ['ベース', '低い音で、|曲を下から支える'], kick: ['キック', '「ドン」。|曲の足どりを作る大太鼓'], snare: ['スネア', '「タン」。|手拍子のような太鼓'], hat: ['ハイハット', '「チッチッ」。|細かくきざむシンバル'],
-  dive: ['ローパス', '高い音が消えて、|水にもぐった音に。|下へ引くと深く'], tape: ['テープ', '曲の速さを|手で動かす。|右で早回し、|左で逆回転'], stutter: ['スタッター', '同じ所を、|細かくくり返す。|左右で細かさ'], scratch: ['スクラッチ', 'レコードを|こする音。|左右に動かす'], rise: ['ビルドアップ', '押している間、|どんどん高まる。|離すと決まる'], drums: ['ドラムだけ', 'メロディとベースが|消えて、|太鼓だけになる'], echo: ['ディレイ', '直前の音が、|やまびこになって|遠ざかる'], wobble: ['ワブル', '音がウォンウォン|ゆれる。|上へ動かすと細かく'],
+  lead: ['メロディ', '歌うところ。|いちばん耳に残る音'], bass: ['ベース', '低い音で、|曲を下から支える'], kick: ['キック', '「ドン」。|曲の足どりを作る、|低いドラム'], snare: ['スネア', '「タン」。|手拍子のように鳴る|ドラム'], hat: ['ハイハット', '「チッチッ」。|細かくきざむシンバル'],
+  dive: ['ローパス', '高い音が消えて、|水にもぐった音に。|下へ引くと深く'], tape: ['テープ', '曲の速さを|手で動かす。|右で早回し、|左で逆回転'], stutter: ['スタッター', '同じ所を、|細かくくり返す。|左右で細かさ'], scratch: ['スクラッチ', 'レコードを|こする音。|左右に動かす'], rise: ['ビルドアップ', '押している間、|どんどん高まる。|離すと決まる'], drums: ['ドラムだけ', '押している間、|メロディとベースが|消える'], echo: ['ディレイ', '直前の音が、|やまびこになって|遠ざかる'], wobble: ['ワブル', '音がウォンウォン|ゆれる。|上へ動かすと細かく'],
   vol: ['音量', 'マグにそそぐように、|大きさを決める'], filter: ['フィルター', 'ふたをするほど、|こもった音に'], reverb: ['リバーブ', 'おふろ場やホールの|ように、|音が広がる'],
   tempo: ['テンポ', '曲の速さ。|1分間に打つ拍の数'], swing: ['スウィング', '2つ目の音を遅らせて、|はねたノリに'], side: ['サイドチェイン', 'キックが鳴るたびに、|ほかの音が|一瞬ひっこむ'], amb: ['アンビエンス', '曲ぜんぶの、|部屋の広さ'], thick: ['ハーモニー', 'メロディに、|別の高さを重ねて|厚くする'], fill: ['フィルイン', '8小節目だけ、|スネアが増えて|盛り上がる'],
   tone: ['音色', 'マグを選ぶと、|その音に替わる'], pattern: ['パターン', '音の並び方。|選んだあと、|マスで直せる'], chord: ['コード', '曲の気分を|決める和音。|4つで1まわり'], add: ['トラックを足す', 'マグを選ぶと、|音が1つ増える'],
 };
-const PER_SAY = { conga: '手でたたく、|細長い太鼓', congah: 'コンガの、|高いほうの音', bell: '「カン」。|よく通る鐘', rim: '「カッ」。|太鼓のふちの音', shaker: '「シャカシャカ」。|細かくふる楽器', tamb: '「シャン」。|明るくはじける', snap: '「パチン」。|指を鳴らす音', clap: '「パン」。|手をたたく音', tom: '「トン」。|ころがす太鼓', taiko: '「ドドン」。|重くひびく太鼓', crash: '「シャーン」。|区切りに鳴らすシンバル' };
+const PER_SAY = { conga: '手でたたく、|細長いドラム', congah: 'コンガの、|高いほうの音', bell: '「カン」。|よく通る鐘', rim: '「カッ」。|スネアのふちを|たたく音', shaker: '「シャカシャカ」。|細かくふる楽器', tamb: '「シャン」。|明るくはじける', snap: '「パチン」。|指を鳴らす音', clap: '「パン」。|手をたたく音', tom: '「トン」。|丸い音のドラム', taiko: '「ドドン」。|重くひびく', crash: '「シャーン」。|区切りに鳴らすシンバル' };
 const VOICE = [[null, 'そのまま', '録ったままの音'], ['robo', 'ボコーダー', '声が、和音で歌う'], ['don', '低く', 'うんと低くする'], ['tan', '短く', '短く、するどくする']], CHOP = ['チョップ', '細かく切って、並べかえる'];
 const about = r => r.id === 'hat' && S().mine ? '録った音で、|細かくきざむ' : SAY[r.id] ? SAY[r.id][1] : r.snd.perc ? PER_SAY[r.snd.perc] : r.snd.cut ? '細かく切った声。|数字が、かけらの番号' : r.snd.card ? '録った音。|ほかのトラックと|同じようにいじれる' : '';
 // 何もしていないときの、その道具の使い方
@@ -145,7 +145,7 @@ function drawRow(r) {
   q.cl.forEach((c, i) => { const x = out[i].join(''); if (c.h0 !== x) { c.h0 = x; c.innerHTML = x; } });
 }
 
-// マス（大きくなった段だけ）：押すと置く・消す。上下で高さ・強さ・番号、左右で長さ（太鼓は続けて置く）
+// マス（大きくなった段だけ）：押すと置く・消す。上下で高さ・強さ・番号、左右で長さ（ドラムは続けて置く）
 function edit(cs, id) {
   const LV = { h: '弱い', H: '強い', O: '長い', x: '弱い', X: '強い' }, at = e => { const b = cs.getBoundingClientRect(), x = (e.clientX - b.left) / b.width * 8, i = Math.floor(x), k = (1 + S().sw) / 2; return clamp(i * 2 + (x - i >= k ? 1 : 0), 0, 15); }; let bub = null;
   const show = (i, t) => { if (!bub) { bub = h('div', 'loupe'); cs.appendChild(bub); } bub.textContent = t; bub.style.left = clamp((i + .5) / 16, .06, .94) * 100 + '%'; }, hide = () => { if (bub) bub.remove(); bub = null; }, hitNow = (r, c) => { if (!M.playing) M.playHit(r, c); };
@@ -220,7 +220,7 @@ function padsInto(g) {
   const ex = S().rows.filter(q => !INFO[q.id]); for (let i = 0; i < 3; i++) { const q = ex[i]; if (q) round(60, ware('mug'), esc(nameOf(q)), () => M.tapHit(row(q.id), isCut(q) ? '1' : 'X')); else blank(i === ex.length ? '足すと入る' : ''); } g.appendChild(h('div', 'rd'));
   const plain = M.plainHat(row('hat')), hat = M.rowName('hat'); for (const [k, c, n, z] of [['kick', 'X', M.rowName('kick'), 76], ['snare', 'X', M.rowName('snare'), 68], ['hat', 'H', hat + (plain ? ' 強く' : ' 短'), plain ? 62 : 54], ['hat', plain ? 'h' : 'O', hat + (plain ? ' 弱く' : ' 長'), plain ? 50 : 62]]) round(z, ware(k), n, () => M.tapHit(row(k), c));
 }
-// 打ち込み：太鼓の印。録音（赤い丸・マイク）とは、名前も形も色も別にする
+// 打ち込み：ドラムの印。録音（赤い丸・マイク）とは、名前も形も色も別にする
 function tapButton() { const b = btn('tapin' + (M.tapMode ? ' on' : ''), `${ICON.drum}<span>打ち込み</span><i></i>`, () => { const on = !M.tapMode; if (on && !M.playing) M.play(); M.setTap(on); }); b.setAttribute('aria-pressed', M.tapMode); return b; }
 TOOL.pad = () => { const g = h('div', 'rounds pads' + (M.tapMode ? ' live' : '')); box.appendChild(g); padsInto(g); side.appendChild(tapButton()); };
 
@@ -425,7 +425,10 @@ function paintVeil(now, dt) {
     const top = H * (1 - sea) - 5; for (const [a, k, o] of [[.38, 0, 0], [.42 + deep * .18, 6, 2]]) { g.globalAlpha = a; g.fillStyle = c; g.beginPath(); g.moveTo(0, H); for (let x = 0; x <= W; x += 6) g.lineTo(x, top + k + Math.sin(x * .035 + now * .003 + o) * 4.5 * (sea > .97 ? .2 : 1)); g.lineTo(W, H); g.fill(); }
     g.fillStyle = '#fff'; g.globalAlpha = .55; for (const b of bubbles) { const y = H - ((b[1] + now * .00022) % 1) * (H - top); if (y > top + 6) { g.beginPath(); g.arc(b[0] * W + Math.sin(now * .003 + b[1] * 9) * 4, y, b[2], 0, TAU); g.fill(); } } g.globalAlpha = 1;
   }
-  const sq = holds.get('stutter'); if (sq) { const len = 4 / DIV[sq.p], b = ((Math.floor(sq.st) % 16) + 16) % 16 || 16, x0 = gx + Math.max(0, b - len) * cw, x1 = gx + b * cw; g.fillStyle = 'rgba(242,246,246,.74)'; g.fillRect(gx - 3, 0, x0 - gx + 3, H); g.fillRect(x1, 0, W - x1, H); g.strokeStyle = RED; g.lineWidth = 3.5; g.beginPath(); g.roundRect(x0 - 1, 2, Math.max(8, x1 - x0 + 2), H - 4, 7); g.stroke(); }      // スタッター：くり返している所
+  const lp = holds.has('stutter') && F.loop; if (lp) {                          // スタッター：くり返している所のマスを囲む。小節の境目をまたぐときは、右の端と左の端の2つ
+    const { a, b } = lp, at = b <= 16 ? [[a, b]] : a >= 16 ? [[a - 16, b - 16]] : [[0, b - 16], [a, 16]]; let x = gx - 3; g.fillStyle = 'rgba(242,246,246,.74)';
+    for (const [p, q] of at) { g.fillRect(x, 0, Math.max(0, gx + p * cw - x), H); x = gx + q * cw; } g.fillRect(x, 0, W - x, H); g.strokeStyle = RED; g.lineWidth = 3.5; for (const [p, q] of at) { g.beginPath(); g.roundRect(gx + p * cw - 1, 2, (q - p) * cw + 2, H - 4, 7); g.stroke(); }
+  }
   if (F.rise) { const k = Math.min(1, F.rise.n / 32), x = gx + GW * Math.max(.03, k), gr = g.createLinearGradient(gx, 0, x, 0); gr.addColorStop(0, 'rgba(224,48,30,.05)'); gr.addColorStop(1, 'rgba(224,48,30,.5)'); g.fillStyle = gr; g.beginPath(); g.moveTo(gx, H); g.lineTo(x, H * (1 - k)); g.lineTo(x, H); g.fill(); g.strokeStyle = RED; g.lineWidth = 4; g.lineCap = 'round'; g.beginPath(); g.moveTo(gx, H - 1); g.lineTo(x, H * (1 - k) + 2); g.stroke(); }      // ビルドアップ：のぼる坂
   const eq = holds.get('echo'); if (F.echo) { const base = (Math.floor(eq ? eq.st : 0) % 16 + 1) * cw, n = F.echo.n; g.fillStyle = RED; for (let i = 0; i < Math.min(n, 6); i++) { g.globalAlpha = Math.pow(.66, i) * .85; const s = Math.pow(.86, i), x = gx + ((base + i * 3 * cw) % GW + GW) % GW; for (let y = 16; y < H; y += H / 6) { g.beginPath(); g.arc(x, y, 7.5 * s, 0, TAU); g.fill(); } } g.globalAlpha = 1; }      // ディレイ：遠ざかる点
   if (holds.has('tape')) {                                                     // テープ：いまの速さ

@@ -259,7 +259,13 @@ function stop() {
 // いま聞こえている場所
 function heard(t) { for (let i = line.length - 1; i >= 0; i--) if (line[i].t <= t) return { pos: line[i].step + Math.min(1, (t - line[i].t) / line[i].sd), bar: line[i].bar }; return null; }
 // 画面に出す場所。曲を手で動かしている間（テープ・スタッター）は、くり返している所を返す
-const here = () => { if (!playing) return null; if (fx.mode) return fx.at ? heard(fx.at - outLate()) : null; return heard(ctx.currentTime - outLate()); };
+const here = () => {
+  if (!playing) return null; if (!fx.mode) return heard(ctx.currentTime - outLate()); if (!fx.at) return null;
+  const L = fx.mode === 'stutter' && fx.loop, t = fx.at - outLate(); if (!L) return heard(t);
+  const u = clamp(L.pos + ((t - L.t) % L.sec + L.sec) % L.sec / L.sec * L.len, L.a, L.b - 0.01); return { pos: u % 16, bar: (L.bar + (u >= 16 ? 1 : 0)) % 8 };      // 音が耳に届くまでの遅れも、くり返しの中で数える
+};
+// スタッターがくり返している所：t 秒から sec 秒間 → 何マス目から何マス分か。a〜b は、画面で囲むマス
+function loopAt(t, sec) { const h = heard(t); if (!h) return null; const len = sec / (15 / S.bpm), a = Math.floor(h.pos + 0.15); return { t, sec, pos: h.pos, bar: h.bar, len, a, b: Math.max(a + 1, Math.ceil(h.pos + len - 0.15)) }; }
 // 音に合わせて画面を動かす予約。画面のほうが毎コマ flush を呼ぶ。
 // 指が触れている間は、25ミリ秒ごとの仕事（tick）が後回しにされることがあるので、ここでも音の予約を進める
 const later = [], visual = (t, f) => later.push([t, f]);
@@ -271,7 +277,7 @@ const DIV = [0.5, 1, 2, 4, 8], WOB = [4, 2, 4 / 3, 1, 0.5];                     
 // テープ：指の位置（-1〜1）→ 速さ。右＝早回し（2倍まで）、左＝遅くなり、まん中で止まり、その先は逆回転
 const tapeSpeed = v => v >= 0 ? 1 + v : v > -0.45 ? 1 + v / 0.45 : v > -0.6 ? 0 : (v + 0.6) / 0.4 * 1.3;
 const ECHO = 0.75;                                                              // ディレイの間隔（拍）
-const fx = { held: new Map(), rise: null, dive: null, drums: null, echo: null, wob: null, grab: null, mode: null, lag: 0, landAt: 0, fast: 1, tape: null, rub: false, side: 0 };      // fast：曲の速さ（早回し）
+const fx = { held: new Map(), rise: null, dive: null, drums: null, echo: null, wob: null, grab: null, mode: null, lag: 0, landAt: 0, fast: 1, tape: null, rub: false, side: 0, loop: null };      // fast：曲の速さ（早回し）　loop：スタッターがくり返している所
 const dryLevel = () => fx.mode || fx.echo ? 0 : fx.rub ? 0.8 : 1;
 function glide(p, v, tc, t = ctx.currentTime) { const now = p.value; p.cancelScheduledValues(t); p.setValueAtTime(now, t); p.setTargetAtTime(v, t, tc); }
 function setupFx() {
@@ -281,9 +287,9 @@ function setupFx() {
   fx.delay = ctx.createDelay(2); fx.send = gainNode(1); fx.back = gainNode(0); fx.wet = gainNode(0); const soft = filterNode('lowpass', 3600, 0.7), thin = filterNode('highpass', 140, 0.7);
   fx.cut.connect(fx.send).connect(fx.delay).connect(soft).connect(thin).connect(fx.wet).connect(fx.gate); thin.connect(fx.back).connect(fx.delay); fx.delay.delayTime.value = 60 / S.bpm * ECHO;
   const len = ctx.sampleRate * 2; fx.noise = ctx.createBuffer(1, len, ctx.sampleRate); const d = fx.noise.getChannelData(0); for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-  if (ctx.audioWorklet) ctx.audioWorklet.addModule('fx-worklet.js?v=1').then(() => {
+  if (ctx.audioWorklet) ctx.audioWorklet.addModule('fx-worklet.js?v=2').then(() => {
     fx.grab = new AudioWorkletNode(ctx, 'mug-grab', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] }); fx.cut.connect(fx.grab).connect(fx.gate);
-    fx.grab.port.onmessage = e => { if (e.data.rub != null) { ui.tell('scratch', e.data.rub); return; } if (!fx.mode) return; if (e.data.caught) { caughtUp(); return; } if (e.data.lag != null) { fx.lag = e.data.lag; fx.at = e.data.now - fx.lag; } if (e.data.steady != null) land(e.data.steady, e.data.samples); };
+    fx.grab.port.onmessage = e => { if (e.data.rub != null) { ui.tell('scratch', e.data.rub); return; } if (!fx.mode) return; if (e.data.loop) { fx.loop = loopAt(...e.data.loop); return; } if (e.data.caught) { caughtUp(); return; } if (e.data.lag != null) { fx.lag = e.data.lag; fx.at = e.data.now - fx.lag; } if (e.data.steady != null) land(e.data.steady, e.data.samples); };
   }).catch(e => console.warn('grab', e));
 }
 function crash(t, vol) { const n = ctx.createBufferSource(), f = filterNode('highpass', 4500, 0.7), g = gainNode(0); n.buffer = fx.noise; g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + 1.6); n.connect(f).connect(g).connect(fx.over); n.start(t); n.stop(t + 1.7); n.onended = () => g.disconnect(); }
@@ -337,7 +343,7 @@ function fxDown(id) {
 }
 const canGrab = () => { if (!fx.grab) ui.toast('このエフェクトは、このiPhoneでは使えませんでした'); return !!fx.grab; };
 function grabMsg(id, o) { const t = ctx.currentTime, h = heard(t); fx.grab.port.postMessage({ m: id, beat: 60 / S.bpm, phase: h ? h.pos % 8 / 4 : 0, room: line.length ? Math.max(0, t - line[0].t) : 0, ...o }); }
-function grab(id, o) { if (!canGrab()) return false; grabMsg(id, o); fx.mode = id; fx.lag = 0; fx.at = 0; glide(fx.dry.gain, 0, 0.003); return true; }
+function grab(id, o) { if (!canGrab()) return false; grabMsg(id, o); fx.mode = id; fx.lag = 0; fx.at = 0; fx.loop = null; glide(fx.dry.gain, 0, 0.003); return true; }
 // 早回し：曲の進みと、鳴っている音の高さを、いっしょに速くする
 function setFast(f) {
   if (Math.abs(f - fx.fast) < 0.004 && f !== 1 || f === fx.fast) return; const t = ctx.currentTime; for (const k in lastCard) if (lastCard[k].hold) lastCard[k].hold();
@@ -370,7 +376,7 @@ function fxUp(id) {
   if (id === 'scratch' && fx.rub) { fx.rub = false; fx.grab.port.postMessage({ m: 'back', mode: id }); soloNow(t, 0.004); if (t < fx.landAt) glideOpen(fx.landAt); else glide(fx.dry.gain, dryLevel(), 0.003); }      // 慣性なし：すぐ元の曲へ
 }
 const letGo = () => { for (const up of [...fx.held.values()]) up(); };
-const landed = () => { fx.mode = null; fx.lag = 0; };
+const landed = () => { fx.mode = null; fx.lag = 0; fx.loop = null; };
 // 曲の進みごと動かしたあと：いま聞こえている場所（L秒前）から、曲を続ける
 function land(L, samples) {
   const now = ctx.currentTime, open = glideOpen; landed(); if (!playing) return; if (L < 0.03) { if (now < fx.landAt) { open(fx.landAt); return; } fx.grab.port.postMessage({ m: 'off', at: now + 0.01, cut: 0 }); open(now + 0.01); return; }
