@@ -30,6 +30,7 @@ iPhoneのブラウザで動くWebアプリ。はじめての人にもわかる�
 ## 報告のしかた
 
 - 改修が終わったら、毎回かならず確認用のURLを伝える
+  - 本番版：https://froger1985.github.io/mugbeat/app/
   - 新しい音だけ版：https://froger1985.github.io/mugbeat/proto2/
   - 前の音だけ版：https://froger1985.github.io/mugbeat/proto/
   - 新しい5曲の聞き比べ：https://froger1985.github.io/mugbeat/test/new.html
@@ -43,4 +44,7 @@ iPhoneのブラウザで動くWebアプリ。はじめての人にもわかる�
 - HTML / CSS / JavaScript（Web Audio API）
 - 公開先：GitHub Pages（https が必要。マイクはhttpsのページでしか使えない）
 - 個人の情報・秘密（APIキーなど）はコード・コミットに書かない
-- `proto/` の js・css を変えたら、`proto/index.html` の `?v=` の番号も変える（iPhoneに古い版が残って、直した所が出ないのを防ぐ）。`proto2/` も同じ（`robo.js`・`voice-worker.js` を変えたら、`sound.js` の中の `voice-worker.js?v=` も。`fx-worklet.js` を変えたら、`app.js` の中の `fx-worklet.js?v=` も）。`songs/` を変えたときは、`proto2/index.html`・`test/new.html`・`test/simple.html`・`test/songs.html` の番号も変える。`songs/kits.js` の音色やリズムを変えたら、曲ごとの音量も作り直す（`node tools/gains.js` → `songs/gains.js`）
+- 本番版は `app/`。音のしくみ（`engine.js`・`sound.js`）と画面（`ui.js`・`pics.js`・`style.css`）に分かれている。音だけ版（`proto2/`・`proto/`）は、そのまま残しておく
+- `app/` の js・css・書体を変えたら、`app/index.html` の `?v=` の番号も変える（`robo.js`・`voice-worker.js` は `app/sound.js` の中、`fx-worklet.js` は `app/engine.js` の中、書体は `app/style.css` の中の番号も）。画面の文字に新しい漢字を足したら、書体を作り直す（`tools/fonts.py`。使い方はファイルの頭）
+- `app/` を変えたら、`tools/test/` の試験を通してから公開する（使い方は `tools/test/README.md`）
+- `proto/` の js・css を変えたら、`proto/index.html` の `?v=` の番号も変える（iPhoneに古い版が残って、直した所が出ないのを防ぐ）。`proto2/` も同じ（`robo.js`・`voice-worker.js` を変えたら、`sound.js` の中の `voice-worker.js?v=` も。`fx-worklet.js` を変えたら、`app.js` の中の `fx-worklet.js?v=` も）。`songs/` を変えたときは、`app/index.html`・`proto2/index.html`・`test/new.html`・`test/simple.html`・`test/songs.html` の番号と、`app/sound.js`・`proto2/sound.js` の `V` も変える。`songs/kits.js` の音色やリズムを変えたら、曲ごとの音量も作り直す（`node tools/gains.js` → `songs/gains.js`）
