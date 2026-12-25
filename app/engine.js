@@ -72,7 +72,7 @@ async function chooseSong(id) {
 // 残した曲・つづきを開く。なくなった録音を使っている段は、曲の音に替える
 const mend = s => { let n = 0; for (const r of s.rows) if (r.snd.card && !SND.cards.has(r.snd.card)) { n++; r.snd = own(s.song)[r.id] || { perc: 'rim' }; if (r.was) { r.cells = r.was; delete r.was; } } return n; };
 const loadAll = s => Promise.all([SND.loadSong(s.song), ...s.rows.map(r => loadSnd(r.snd, r.id, s.ch))]);
-const LOST = 'なくなった録音の段は、曲の音に替えました';
+const LOST = 'なくなった録音のトラックは、曲の音に替えました';
 async function openSong(next) {
   const lost = mend(next), me = pending = { id: next.song, next, ready: false }; ui.top();
   await loadAll(next); if (pending !== me) return; me.ready = true; if (!playing) commitSong(); else ui.toast('次の小節から「' + songName() + '」'); if (lost) ui.toast(LOST, 3000);
@@ -272,13 +272,13 @@ const later = [], visual = (t, f) => later.push([t, f]);
 function flush() { if (!ctx) return; if (playing) tick(); const t = ctx.currentTime - outLate(); for (let i = later.length - 1; i >= 0; i--) if (later[i][0] <= t) later.splice(i, 1)[0][1](); }
 
 // ===================== エフェクト =====================
-// 全体 → ビルドアップ（低い音を消す）→ ローパス → ワブル → そのまま ／ つかむ（テープ・スタッター・スクラッチ）／ ディレイ
+// 全体（スクラッチの声も入る）→ ビルドアップ（低い音を消す）→ ローパス → ワブル → そのまま ／ つかむ（テープ・スタッター）／ ディレイ
 const DIV = [0.5, 1, 2, 4, 8], WOB = [4, 2, 4 / 3, 1, 0.5];                       // スタッター：1拍をいくつに分けるか　ワブル：1回のゆれの長さ（マス）
 // テープ：指の位置（-1〜1）→ 速さ。右＝早回し（2倍まで）、左＝遅くなり、まん中で止まり、その先は逆回転
 const tapeSpeed = v => v >= 0 ? 1 + v : v > -0.45 ? 1 + v / 0.45 : v > -0.6 ? 0 : (v + 0.6) / 0.4 * 1.3;
 const ECHO = 0.75;                                                              // ディレイの間隔（拍）
-const fx = { held: new Map(), rise: null, dive: null, drums: null, echo: null, wob: null, grab: null, mode: null, lag: 0, landAt: 0, fast: 1, tape: null, rub: false, side: 0, loop: null };      // fast：曲の速さ（早回し）　loop：スタッターがくり返している所
-const dryLevel = () => fx.mode || fx.echo ? 0 : fx.rub ? 0.8 : 1;
+const fx = { held: new Map(), rise: null, dive: null, drums: null, echo: null, wob: null, grab: null, mode: null, lag: 0, landAt: 0, fast: 1, tape: null, rub: null, scr: null, voice: false, loop: null };      // fast：曲の速さ（早回し）　loop：スタッターがくり返している所　rub：スクラッチ中 { lv 細かさ, on 鳴っているか }
+const dryLevel = () => fx.mode || fx.echo ? 0 : 1;
 function glide(p, v, tc, t = ctx.currentTime) { const now = p.value; p.cancelScheduledValues(t); p.setValueAtTime(now, t); p.setTargetAtTime(v, t, tc); }
 function setupFx() {
   fx.hp = filterNode('highpass', 10, 0.7); fx.sea = filterNode('lowpass', 20000, 0.7); fx.lp = filterNode('lowpass', 20000, 0.7); fx.cut = gainNode(1); fx.dry = gainNode(1); fx.over = gainNode(1); fx.verb = gainNode(0); fx.gate = gainNode(1); fx.hush = gainNode(1);
@@ -287,9 +287,11 @@ function setupFx() {
   fx.delay = ctx.createDelay(2); fx.send = gainNode(1); fx.back = gainNode(0); fx.wet = gainNode(0); const soft = filterNode('lowpass', 3600, 0.7), thin = filterNode('highpass', 140, 0.7);
   fx.cut.connect(fx.send).connect(fx.delay).connect(soft).connect(thin).connect(fx.wet).connect(fx.gate); thin.connect(fx.back).connect(fx.delay); fx.delay.delayTime.value = 60 / S.bpm * ECHO;
   const len = ctx.sampleRate * 2; fx.noise = ctx.createBuffer(1, len, ctx.sampleRate); const d = fx.noise.getChannelData(0); for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-  if (ctx.audioWorklet) ctx.audioWorklet.addModule('fx-worklet.js?v=2').then(() => {
+  if (ctx.audioWorklet) ctx.audioWorklet.addModule('fx-worklet.js?v=3').then(() => {
     fx.grab = new AudioWorkletNode(ctx, 'mug-grab', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] }); fx.cut.connect(fx.grab).connect(fx.gate);
-    fx.grab.port.onmessage = e => { if (e.data.rub != null) { ui.tell('scratch', e.data.rub); return; } if (!fx.mode) return; if (e.data.loop) { fx.loop = loopAt(...e.data.loop); return; } if (e.data.caught) { caughtUp(); return; } if (e.data.lag != null) { fx.lag = e.data.lag; fx.at = e.data.now - fx.lag; } if (e.data.steady != null) land(e.data.steady, e.data.samples); };
+    fx.scr = new AudioWorkletNode(ctx, 'mug-rub', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] }); const near = gainNode(0.14), far = gainNode(0.35); fx.scr.connect(mix); fx.scr.connect(near).connect(reverbIn); fx.scr.connect(far).connect(echoIn);
+    fx.scr.port.onmessage = e => { if (fx.rub) ui.tell('scratch', e.data); }; setTimeout(rubReady, 1500);
+    fx.grab.port.onmessage = e => { if (!fx.mode) return; if (e.data.loop) { fx.loop = loopAt(...e.data.loop); return; } if (e.data.caught) { caughtUp(); return; } if (e.data.lag != null) { fx.lag = e.data.lag; fx.at = e.data.now - fx.lag; } if (e.data.steady != null) land(e.data.steady, e.data.samples); };
   }).catch(e => console.warn('grab', e));
 }
 function crash(t, vol) { const n = ctx.createBufferSource(), f = filterNode('highpass', 4500, 0.7), g = gainNode(0); n.buffer = fx.noise; g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + 1.6); n.connect(f).connect(g).connect(fx.over); n.start(t); n.stop(t + 1.7); n.onended = () => g.disconnect(); }
@@ -304,17 +306,17 @@ function endDive(t, splash) {
   if (!fx.dive) return; fx.dive = null; fx.sea.frequency.cancelScheduledValues(t); fx.sea.frequency.setTargetAtTime(20000, t, splash ? 0.012 : 0.05); fx.sea.Q.setTargetAtTime(0.7, t, 0.02); fx.verb.gain.setTargetAtTime(0, t, 0.08);
   if (splash) crash(t, 0.24); visual(t, () => glow('dive', false));
 }
-// 「ドラムだけ」とスクラッチの間は、メロディとベース（と、足した声）を消す。
+// 「ドラムだけ」の間は、メロディとベース（と、足した声）を消す。スクラッチの間は、メロディだけを声と入れかえる。
 // トラックを選んだ直後は、その音だけを少しの間、前に出す（spot）
 let spot = null;
 function soloNow(t, tc) {
-  const only = fx.drums || fx.rub;
-  for (const [id, s] of strips) { const r = row(id), p = s.solo.gain; p.cancelScheduledValues(t); p.setTargetAtTime(!r ? 1 : only && (isTone(r) || (!INFO[id] && r.snd.card)) ? 0 : spot && spot !== id ? 0.16 : 1, t, tc); }
+  const only = fx.drums, rub = fx.rub && fx.rub.on;
+  for (const [id, s] of strips) { const r = row(id), p = s.solo.gain; p.cancelScheduledValues(t); p.setTargetAtTime(!r ? 1 : rub && id === 'lead' ? 0 : only && (isTone(r) || (!INFO[id] && r.snd.card)) ? 0 : spot && spot !== id ? 0.16 : 1, t, tc); }
 }
 function setSpot(id) { if (spot === id) return; spot = id; if (ctx) soloNow(ctx.currentTime, id ? 0.02 : 0.05); }
 function endDrums(t) { if (!fx.drums) return; fx.drums = null; soloNow(t, 0.004); visual(t, () => glow('drums', false)); }
 function endEcho(t) { if (!fx.echo) return; fx.echo = null; fx.dry.gain.cancelScheduledValues(t); fx.dry.gain.setTargetAtTime(dryLevel(), t, 0.003); fx.wet.gain.setTargetAtTime(0, t, 0.3); fx.back.gain.setTargetAtTime(0, t + 1, 0.02); fx.send.gain.setTargetAtTime(1, t + 1, 0.01); visual(t, () => glow('echo', false)); }
-function barHead(t) { if (fx.rise && fx.rise.release) endRise(t, true); if (fx.dive && fx.dive.release) endDive(t, true); }
+function barHead(t) { if (fx.rub && fx.rub.on) rubSend(t, bar); if (fx.rise && fx.rise.release) endRise(t, true); if (fx.dive && fx.dive.release) endDive(t, true); }
 function fxStep(t, sd) {
   const r = fx.rise;
   if (step % 4 === 0) { if (fx.drums && fx.drums.release) endDrums(t); if (fx.echo && fx.echo.release) endEcho(t); }      // 次の拍でそろえて戻す
@@ -339,7 +341,7 @@ function fxDown(id) {
   if (id === 'wobble') { fx.wob = { i: 0 }; glide(fx.lp.frequency, 600, 0.02); fx.lp.Q.setTargetAtTime(8, t, 0.02); }
   if (id === 'tape') { endTape(); fx.tape = { grab: false }; }
   if (id === 'stutter') { endTape(); grab(id); }
-  if (id === 'scratch' && canGrab()) { endTape(); if (fx.mode) landed(); fx.rub = true; fx.side = 0; soloNow(t, 0.004); glide(fx.dry.gain, dryLevel(), 0.003); grabMsg(id); }      // 曲は裏で進めたまま、ビートの上でこする
+  if (id === 'scratch' && canGrab()) { if (fx.fast !== 1) endTape(); fx.rub = { lv: 1, on: false }; rubReady(); }
 }
 const canGrab = () => { if (!fx.grab) ui.toast('このエフェクトは、このiPhoneでは使えませんでした'); return !!fx.grab; };
 function grabMsg(id, o) { const t = ctx.currentTime, h = heard(t); fx.grab.port.postMessage({ m: id, beat: 60 / S.bpm, phase: h ? h.pos % 8 / 4 : 0, room: line.length ? Math.max(0, t - line[0].t) : 0, ...o }); }
@@ -351,20 +353,20 @@ function setFast(f) {
 }
 // テープを動かす：1倍より速ければ曲そのものを速く、遅ければ覚えた音のほうで動かす
 function moveTape(speed) {
-  const T = fx.tape; if (!T) return; T.speed = speed;
+  const T = fx.tape; if (!T) return; T.speed = speed; if (speed !== 1) rubOff();
   if (T.grab) fx.grab.port.postMessage({ m: 'set', mode: 'tape', speed }); else if (speed < 1) { setFast(1); if (T.no) return; T.grab = grab('tape', { speed }); T.no = !T.grab; } else if (!fx.mode) setFast(speed);
 }
 // 遅らせたあとの早回しで、いまに追いついた：ここからは曲そのものを速くする
 function caughtUp() { const T = fx.tape, t = ctx.currentTime; if (!T || !T.grab || fx.mode !== 'tape') return; T.grab = false; landed(); fx.grab.port.postMessage({ m: 'off', at: t + 0.01, cut: 0 }); glideOpen(t + 0.01); setFast(Math.max(1, T.speed)); }
 const glideOpen = at => { const d = fx.dry.gain, now = ctx.currentTime; d.cancelScheduledValues(now); d.setValueAtTime(0, now); d.setValueAtTime(0, at); d.linearRampToValueAtTime(dryLevel(), at + 0.004); };
 function endTape() { fx.tape = null; setFast(1); }
-// v：上下に動かした量は0〜1、スタッターは0〜4、テープは-1〜1、スクラッチは左右の動き（画面の点）
+// v：上下に動かした量は0〜1、スタッターは0〜4、テープは-1〜1、スクラッチは細かさ0〜2
 function fxMove(id, v) {
   const t = ctx.currentTime, send = o => { if (fx.grab) fx.grab.port.postMessage({ m: 'set', mode: id, ...o }); };
   if (id === 'dive' && fx.dive) { fx.sea.frequency.setTargetAtTime(2200 * Math.pow(2, -v * 3.6), t, 0.04); fx.verb.gain.setTargetAtTime(0.15 + v * 0.6, t, 0.05); }
   if (id === 'tape') moveTape(tapeSpeed(v));
   if (id === 'stutter') send({ div: DIV[v] });
-  if (id === 'scratch' && fx.rub) { if (!fx.side && Math.abs(v) > 6) fx.side = Math.sign(v); if (fx.side) send({ sec: v * fx.side * 0.006 }); }      // 最初に動かした向きが、音の進む向き
+  if (id === 'scratch' && fx.rub && fx.rub.lv !== v) { fx.rub.lv = v; if (fx.rub.on) rubSync(); }
   if (id === 'wobble' && fx.wob) fx.wob.i = Math.round(v * 4);
 }
 function fxUp(id) {
@@ -373,7 +375,7 @@ function fxUp(id) {
   if (id === 'wobble') { fx.wob = null; glide(fx.lp.frequency, 20000, 0.02); fx.lp.Q.setTargetAtTime(0.7, t, 0.02); }
   if (id === 'stutter' && fx.mode === id) fx.grab.port.postMessage({ m: 'back', mode: id });
   if (id === 'tape' && fx.tape) { if (fx.tape.grab && fx.mode === id) fx.grab.port.postMessage({ m: 'back', mode: id }); endTape(); }
-  if (id === 'scratch' && fx.rub) { fx.rub = false; fx.grab.port.postMessage({ m: 'back', mode: id }); soloNow(t, 0.004); if (t < fx.landAt) glideOpen(fx.landAt); else glide(fx.dry.gain, dryLevel(), 0.003); }      // 慣性なし：すぐ元の曲へ
+  if (id === 'scratch') rubOff();                                                // すぐ元のメロディへ
 }
 const letGo = () => { for (const up of [...fx.held.values()]) up(); };
 const landed = () => { fx.mode = null; fx.lag = 0; fx.loop = null; };
@@ -384,7 +386,7 @@ function land(L, samples) {
   for (const v of voices) { if (v.t == null) continue; try { if (v.t >= E.t - 0.001) v.s.stop(v.t); else { v.g.gain.cancelScheduledValues(end); v.g.gain.setTargetAtTime(0, end, 0.004); v.s.stop(end + 0.03); } } catch (e) {} }      // 先に進んでいた分の音は止める
   if (i >= 0) line.splice(i); for (const e of line) e.t += L; lastCard = {}; step = E.step; bar = E.bar; nextT = at; fx.landAt = at;
   for (const s of strips.values()) { s.duck.gain.cancelScheduledValues(now); s.duck.gain.setTargetAtTime(1, now, 0.01); }
-  carry(E, at); open(at); fx.grab.port.postMessage({ m: 'off', at, cut: samples }); tick();
+  carry(E, at); open(at); fx.grab.port.postMessage({ m: 'off', at, cut: samples }); tick(); if (fx.rub && fx.rub.on) rubGo();
 }
 // つなぐ所をまたいで鳴っているはずの、長い音の続きを鳴らす
 function carry(E, t) {
@@ -395,8 +397,33 @@ function carry(E, t) {
     for (let k = 1; k * sd < c.buffer.duration - 0.05 && k < 64; k++) { const q = (E.bar * 16 + E.step - k + 128) % 128, v = r.cells[q % 16]; if (v !== '.' && !((q >> 4) % every)) { playHit(r, v, t, 1, { bar: E.bar, pos: E.step }, k * sd); break; } }
   }
 }
+// ---- スクラッチ：曲は止めず、メロディだけを「レコードをこすったような声」に替える。音の並びは、いまのメロディのまま ----
+const RIFF = [[0, 2, 0], [3, 1, 0], [6, 1, 2], [7, 1, 0], [10, 2, 1], [14, 1, 0]];      // メロディがからっぽのとき：[マス, 長さ, 和音の何番目の音か]
+// 声の大きさ：曲ごとに測って、曲ぜんぶより約4dB下（メロディが主役の静かな曲では、元のメロディより少し上）にそろえる
+const RUB_VOL = { carnival: 1.06, denpa: 0.94, under: 0.79, mud: 0.75, monster: 0.95, aqua: 0.8, aurora: 0.64, mist: 0.72, toy: 0.92 };
+// 1小節ぶんの、こする動き。細かさ lv：0＝1音ずつ　1＝すき間で「キュッ」と戻す　2＝音を細かく切り、すき間もぜんぶこする
+function rubEvents(bar, lv) {
+  const r = row('lead'), ch = chordNow(bar), M = SND.RUB_M, ev = [], mine = r.notes.filter(n => !n.open), tri = []; for (let m = 64; m < 76; m++) if (TRI[ch].includes(m % 12)) tri.push(m);
+  const tone = (m, ya) => { let b = 0; M.forEach((x, i) => { if (Math.abs(x - m) < Math.abs(M[b] - m)) b = i; }); return { b: b + (ya ? M.length : 0), r: Math.pow(2, (m - M[b]) / 12) }; };      // いちばん近い高さの声を選び、足りないぶんは速さで合わせる
+  const ns = (mine.length ? mine.map(n => ({ at: n.pos, len: Math.max(1, Math.round(n.len)), m: tune(r, n, ch) })) : RIFF.map(([at, len, k]) => ({ at, len, m: tri[k] }))).sort((a, b) => a.at - b.at);
+  ns.forEach((n, i) => {
+    const next = i + 1 < ns.length ? ns[i + 1] : { at: 16 + ns[0].at, m: ns[0].m }, len = Math.min(n.len, Math.min(next.at, 16) - n.at), end = n.at + len, v = tone(n.m, i % 2), back = { k: 'b', len: 1, from: 0.16, a: lv === 2 ? 0.4 : 0.5, ...tone(next.m, true) }; if (len < 1) return;
+    if (lv === 2) for (let k = n.at; k < end; k++) ev.push({ k: 't', at: k, len: 1, from: 0, n: 2, ...v });
+    else if (lv && len >= 4) ev.push({ k: 'n', at: n.at, len: 2, from: 0, ...v }, { k: 'b', at: n.at + 2, len: 1, a: 0.75, ...v }, { k: 'n', at: n.at + 3, len: len - 3, from: 0, ...v });
+    else ev.push({ k: 'n', at: n.at, len, from: 0, hold: len === 1 ? 0.8 : 0.88, ...v });
+    for (let k = lv === 2 ? end : next.at - 1; lv && k >= end && k < Math.min(next.at, 16); k++) ev.push({ ...back, at: k });
+  });
+  ev.forEach(e => { e.s = e.at + (e.at % 2 ? S.sw : 0); e.e = Math.min(16, e.s + e.len); }); ev.sort((a, b) => a.s - b.s); ev.forEach((e, i) => { if (ev[i + 1]) e.e = Math.min(e.e, ev[i + 1].s); }); return ev;
+}
+const rubSend = (at, bar) => fx.scr.port.postMessage({ m: 'bar', at, sd: 15 / S.bpm, vol: 0.62 * (RUB_VOL[S.song] || 1) * clamp(row('lead').vol, 0.4, 1.4), ev: rubEvents(bar, fx.rub.lv) });
+// いま鳴っている小節と、もう予約ずみの次の小節の分を送る。そのあとは小節の頭ごと（barHead）
+function rubSync() { const t = ctx.currentTime, h = heard(t); if (h) rubSend(t - h.pos * 15 / S.bpm, h.bar); for (const e of line) if (!e.step && e.t > t) rubSend(e.t, e.bar); }
+function rubGo() { fx.rub.on = true; fx.scr.port.postMessage({ m: 'on' }); rubSync(); soloNow(ctx.currentTime, 0.004); }
+function rubOff() { if (!fx.rub) return; fx.rub = null; fx.scr.port.postMessage({ m: 'off' }); soloNow(ctx.currentTime, 0.004); }
+// 声は裏で1回だけ作る。できる前に押されたら、できしだい鳴らす
+function rubReady() { if (fx.voice) { if (fx.rub && !fx.rub.on) rubGo(); return; } SND.rubVoice(ctx.sampleRate).then(voice => { if (!fx.voice) { fx.voice = true; fx.scr.port.postMessage({ m: 'voice', voice }); } if (fx.rub && !fx.rub.on) rubGo(); }); }
 function stopFx() {
-  const t = ctx.currentTime; endRise(t, false); endDive(t, false); openGate(t); endDrums(t); endEcho(t); if ((fx.mode || fx.rub) && fx.grab) fx.grab.port.postMessage({ m: 'stop' }); landed(); fx.rub = false; soloNow(t, 0.004); endTape(); fx.landAt = 0; glide(fx.dry.gain, 1, 0.01);
+  const t = ctx.currentTime; endRise(t, false); endDive(t, false); openGate(t); endDrums(t); endEcho(t); if (fx.mode && fx.grab) fx.grab.port.postMessage({ m: 'stop' }); landed(); rubOff(); soloNow(t, 0.004); endTape(); fx.landAt = 0; glide(fx.dry.gain, 1, 0.01);
   for (const id of ['rise', 'dive', 'drums', 'echo']) glow(id, false);
 }
 

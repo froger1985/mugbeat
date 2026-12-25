@@ -10,7 +10,7 @@ kill -0 $S 2>/dev/null || { echo "ポート $PORT が使えない（PORT=番号 
 if [ "$1" = webkit ]; then P=1; R=(xvfb-run -a -s "-screen 0 1400x1200x24" node); L=("webkit/play.js" "webkit/make.js rec" "webkit/make.js grow")
 else P=4; R=(node); L=("$@"); fi
 if [ ${#L[@]} = 0 ]; then
-  for x in base fx pad mix tone cells chord; do L+=("play.js $x"); done
+  for x in base fx rub home pad mix tone cells chord; do L+=("play.js $x"); done
   for x in rec chop add songs grow; do L+=("make.js $x"); done
   for x in edge mic tips share; do L+=("edge.js $x"); done
   L+=("play.js base 375 548" "play.js fx 375 548" "make.js rec 375 548" "make.js grow 375 548" "play.js base 375 628" "make.js grow 375 628" "play.js base 393 659" "play.js tone 430 740" "make.js add 430 740" "monkey.js 1" "monkey.js 2" "monkey.js 3" "monkey.js 4 grow" "font.js")

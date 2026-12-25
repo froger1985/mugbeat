@@ -225,7 +225,7 @@ function strongest(d, sr) {
 // 録った声を、和音ごと（または高さごと）に先に作っておく。もとの声はそのまま残る
 const robos = new Map(), roboWait = new Map(), ANCHOR = { lead: [57, 61, 65, 69, 73, 77, 81], bass: [28, 32, 36, 40, 44, 48] }; let vw = null;
 function voiceWorker() {
-  if (vw) return vw; vw = new Worker('voice-worker.js?v=1'); vw.onerror = e => onError(new Error('声を変えられませんでした ' + (e.message || '')));
+  if (vw) return vw; vw = new Worker('voice-worker.js?v=2'); vw.onerror = e => onError(new Error('声を変えられませんでした ' + (e.message || '')));
   vw.onmessage = e => { const f = roboWait.get(e.data.key); roboWait.delete(e.data.key); if (f) f.done(e.data.out); }; return vw;
 }
 function makeRobo(c, name, msg, keep) {
@@ -241,6 +241,9 @@ function robo(id, want) {
   const head = c.data.slice(0, Math.floor(c.sr * 1.6));
   return Promise.all(ANCHOR[want].filter(m => !r.tones[m]).map(m => makeRobo(c, m, { data: head, m }, (buffer, lv) => { const t = { m, buffer, gain: Math.min(0.4, 0.075 / lv) }; sustainOf(t); r.tones[m] = t; })));
 }
+// スクラッチでこする声。[左, 右] が、高さごとに「ワ」、つづけて「ヤ」の順でならぶ。1回だけ作る
+let rubs = null;
+const RUB_M = [58, 65, 72, 79], rubVoice = sr => rubs || (rubs = new Promise(ok => { roboWait.set('rub', { done: out => ok(RUB_M.concat(RUB_M).map((_, i) => [out[i * 2], out[i * 2 + 1]])) }); voiceWorker().postMessage({ key: 'rub', rub: RUB_M, sr }); }));
 const roboChord = (id, name) => { const r = robos.get(id); return r && r.chords[name]; };
 function roboTone(id, low, m) { const r = robos.get(id); if (!r) return null; let best = null; for (const a of ANCHOR[low ? 'bass' : 'lead']) if (r.tones[a] && (!best || Math.abs(a - m) < Math.abs(best.m - m))) best = r.tones[a]; return best; }
 function keepRobo(used) { for (const id of [...robos.keys()]) if (robos.size > 3 && !used.has(id)) robos.delete(id); }
@@ -258,5 +261,5 @@ async function restore() {
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
   } catch (e) { console.warn('load failed', e); }
 }
-window.SND = { start, low, songs, percs, load, loadSong, forget, cards, addCard, save, drop, restore, trimAndNormalize, ring, pieces, shape, robo, roboChord, roboTone, keepRobo, set onError(f) { onError = f; } };
+window.SND = { start, low, songs, percs, load, loadSong, forget, cards, addCard, save, drop, restore, trimAndNormalize, ring, pieces, shape, robo, roboChord, roboTone, keepRobo, rubVoice, RUB_M, set onError(f) { onError = f; } };
 })();

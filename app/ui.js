@@ -20,7 +20,7 @@ const colorOf = r => r.snd.song ? r.snd.song === S().song && !S().mine ? 'var(--
 // [名前, 何が起きるか]。| は、折り返してよい所
 const SAY = {
   lead: ['メロディ', '歌うところ。|いちばん耳に残る音'], bass: ['ベース', '低い音で、|曲を下から支える'], kick: ['キック', '「ドン」。|曲の足どりを作る、|低いドラム'], snare: ['スネア', '「タン」。|手拍子のように鳴る|ドラム'], hat: ['ハイハット', '「チッチッ」。|細かくきざむシンバル'],
-  dive: ['ローパス', '高い音が消えて、|水にもぐった音に。|下へ引くと深く'], tape: ['テープ', '曲の速さを|手で動かす。|右で早回し、|左で逆回転'], stutter: ['スタッター', '同じ所を、|細かくくり返す。|左右で細かさ'], scratch: ['スクラッチ', 'レコードを|こする音。|左右に動かす'], rise: ['ビルドアップ', '押している間、|どんどん高まる。|離すと決まる'], drums: ['ドラムだけ', '押している間、|メロディとベースが|消える'], echo: ['ディレイ', '直前の音が、|やまびこになって|遠ざかる'], wobble: ['ワブル', '音がウォンウォン|ゆれる。|上へ動かすと細かく'],
+  dive: ['ローパス', '高い音が消えて、|水にもぐった音に。|下へ引くと深く'], tape: ['テープ', '曲の速さを|手で動かす。|右で早回し、|左で逆回転'], stutter: ['スタッター', '同じ所を、|細かくくり返す。|左右で細かさ'], scratch: ['スクラッチ', 'メロディを、|こすった声で歌う。|左右で細かさ'], rise: ['ビルドアップ', '押している間、|どんどん高まる。|離すと決まる'], drums: ['ドラムだけ', '押している間、|メロディとベースが|消える'], echo: ['ディレイ', '直前の音が、|やまびこになって|遠ざかる'], wobble: ['ワブル', '音がウォンウォン|ゆれる。|上へ動かすと細かく'],
   vol: ['音量', 'マグにそそぐように、|大きさを決める'], filter: ['フィルター', 'ふたをするほど、|こもった音に'], reverb: ['リバーブ', 'おふろ場やホールの|ように、|音が広がる'],
   tempo: ['テンポ', '曲の速さ。|1分間に打つ拍の数'], swing: ['スウィング', '2つ目の音を遅らせて、|はねたノリに'], side: ['サイドチェイン', 'キックが鳴るたびに、|ほかの音が|一瞬ひっこむ'], amb: ['アンビエンス', '曲ぜんぶの、|部屋の広さ'], thick: ['ハーモニー', 'メロディに、|別の高さを重ねて|厚くする'], fill: ['フィルイン', '8小節目だけ、|スネアが増えて|盛り上がる'],
   tone: ['音色', 'マグを選ぶと、|その音に替わる'], pattern: ['パターン', '音の並び方。|選んだあと、|マスで直せる'], chord: ['コード', '曲の気分を|決める和音。|4つで1まわり'], add: ['トラックを足す', 'マグを選ぶと、|音が1つ増える'],
@@ -34,13 +34,13 @@ const IDLE = {
   tone: () => SAY.tone[1], pattern: () => '並び方を選ぶ。|マスを押して直せる', chord: () => '曲の気分が変わる。|4つで1まわり', add: () => SAY.add[1], more: () => 'このトラックの整理', cards: () => '録った音は、|このiPhoneの中だけに|保存される',
 };
 // つぎに試すこと。まだやっていないものを、上から1つずつすすめる
-const TIPS = [['play', '左上の ▶ を押すと、|曲が鳴る'], ['fx', '丸を押してみて。|押している間だけ効く'], ['mute', 'うつわを押すと、|伏せて休む'], ['pick', '横の段を押すと、|その音をいじれる'], ['tone', 'トラックを選んで|「音色」を押すと、|音が替わる'], ['mix', '「ミキサー」で、|音の大きさや|こもり方を変える'], ['pattern', 'トラックを選んで|「パターン」を押すと、|並びが替わる'], ['pad', '「パッド」で、|曲に合わせて|弾ける'], ['groove', '「グルーヴ」で、|速さやノリを変える'], ['chord', '上の箱（Am など）を|押すと、|曲の気分が変わる'], ['rec', '赤い丸を押している間、|まわりの音を録れる'], ['add', '「＋」を押すと、|トラックを足せる'], ['song', '曲の名前を押すと、|曲を替えたり残したり|できる']];
+const TIPS = [['play', '左上の ▶ を押すと、|曲が鳴る'], ['fx', '丸を押してみて。|押している間だけ効く'], ['mute', 'うつわを押すと、|伏せて休む'], ['pick', '横にのびたトラックを|押すと、|その音をいじれる'], ['tone', 'トラックを選んで|「音色」を押すと、|音が替わる'], ['mix', '「ミキサー」で、|音の大きさや|こもり方を変える'], ['pattern', 'トラックを選んで|「パターン」を押すと、|並びが替わる'], ['pad', '「パッド」で、|曲に合わせて|弾ける'], ['groove', '「グルーヴ」で、|速さやノリを変える'], ['chord', '上の箱（Am など）を|押すと、|曲の気分が変わる'], ['rec', '赤い丸を押している間、|まわりの音を録れる'], ['add', '「＋」を押すと、|トラックを足せる'], ['song', '曲の名前を押すと、|曲を替えたり残したり|できる']];
 const done = new Set((() => { try { return JSON.parse(localStorage.getItem('mugbeat-tips')) || []; } catch (e) { return []; } })());
 const did = k => { if (done.has(k)) return; done.add(k); try { localStorage.setItem('mugbeat-tips', JSON.stringify([...done])); } catch (e) {} };
 
 // ===================== 画面の骨組み =====================
 const ICON = {
-  play: '<svg viewBox="0 0 20 20"><path d="M4 2l14 8-14 8z" fill="currentColor"/></svg>', stop: '<svg viewBox="0 0 20 20"><rect x="3" y="3" width="14" height="14" rx="2" fill="currentColor"/></svg>', back: '<svg viewBox="0 0 24 24"><path d="M20 12H5M11 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  play: '<svg viewBox="0 0 20 20"><path d="M4 2l14 8-14 8z" fill="currentColor"/></svg>', home: '<svg class="home" viewBox="0 0 24 24"><path d="M5 4v6h6M5.6 10a8 8 0 1 1-1.2 5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>', stop: '<svg viewBox="0 0 20 20"><rect x="3" y="3" width="14" height="14" rx="2" fill="currentColor"/></svg>', back: '<svg viewBox="0 0 24 24"><path d="M20 12H5M11 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   mic: '<svg viewBox="0 0 24 24"><rect x="8.5" y="2.5" width="7" height="12" rx="3.5" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3.5M8.5 21.5h7" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round"/></svg>', drum: '<svg viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.6"><ellipse cx="12" cy="8" rx="9" ry="3.5"/><path d="M3 8v8c0 1.9 4 3.5 9 3.5s9-1.6 9-3.5V8"/></g></svg>',
   pad: '<svg viewBox="0 0 26 24" fill="currentColor"><circle cx="7.5" cy="7" r="4.6"/><circle cx="19" cy="6.5" r="3.8"/><circle cx="7" cy="18" r="5.3"/><circle cx="19" cy="18" r="4.6"/></svg>', mix: '<svg viewBox="0 0 26 24" fill="currentColor"><g opacity=".4"><rect x="2" y="3" width="6" height="18" rx="3"/><rect x="10" y="3" width="6" height="18" rx="3"/><rect x="18" y="3" width="6" height="18" rx="3"/></g><rect x="2" y="12" width="6" height="9" rx="3"/><rect x="10" y="6" width="6" height="15" rx="3"/><rect x="18" y="15" width="6" height="6" rx="3"/></svg>',
   fx: '<svg viewBox="0 0 26 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M2 12c2-9 4-9 6 0s4 9 6 0"/><path d="M17 5l1.5 4M24 6l-3 3.500M18 19l2-4M25 14.500l-3.500-.8"/></svg>', groove: '<svg viewBox="0 0 26 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2.500h8l4 19H5z"/><path d="M12.500 17L21 5"/></svg>',
@@ -187,7 +187,7 @@ function drawTool() {
 
 // ---- 丸：エフェクト
 const FXS = [['dive', 'd'], ['tape', 'lr'], ['stutter', 'lr'], ['scratch', 'lr'], ['rise', ''], ['drums', ''], ['echo', ''], ['wobble', 'u']], holds = new Map();
-let turn = 0, disc = 0;                                                         // turn：テープの回り、disc：レコードの回り
+let turn = 0, disc = 0, rubAt = 0;                                              // turn：テープの回り、disc：レコードの回り、rubAt：こすっている所（秒）
 const topHold = () => [...holds.values()].pop();
 TOOL.fx = () => {
   const g = h('div', 'rounds'); box.appendChild(g); holds.clear();
@@ -195,13 +195,13 @@ TOOL.fx = () => {
     const el = h('button', 'rd', `<i class="o"><canvas></canvas></i><span>${SAY[id][0]}</span>`), cv = $('canvas', el); el.dataset.fx = id; g.appendChild(el);
     drag(el, {
       down(e, free) {
-        did('fx'); did('play'); el.classList.add('on'); g.classList.add('busy'); M.fx.held.set(id, free); M.fxDown(id); const p = M.here(), q = { id, p: id === 'stutter' ? 1 : 0, st: p ? p.pos : 0, x0: e.clientX, left: clamp(e.clientX - 34, 70, 130), right: clamp(innerWidth - e.clientX - 38, 70, 200) }; holds.set(id, q); if (id === 'stutter') M.fxMove(id, 1); say(id, null, { keep: true, chip: '曲ぜんぶ' }); return q;
+        did('fx'); did('play'); el.classList.add('on'); g.classList.add('busy'); M.fx.held.set(id, free); M.fxDown(id); const p = M.here(), q = { id, p: id === 'stutter' || id === 'scratch' ? 1 : 0, st: p ? p.pos : 0, x0: e.clientX, left: clamp(e.clientX - 34, 70, 130), right: clamp(innerWidth - e.clientX - 38, 70, 200) }; holds.set(id, q); if (id === 'stutter') M.fxMove(id, 1); say(id, null, { keep: true, chip: '曲ぜんぶ' }); return q;
       },
       move(dx, dy, q) {
-        if (id === 'scratch') { M.fxMove(id, dx); return; } let v = null; if (id === 'dive') v = clamp((dy - 5) / 105, 0, 1); if (id === 'wobble') v = clamp((-dy - 5) / 95, 0, 1); if (id === 'stutter') v = clamp(1 + Math.round(dx / 36), 0, 4); if (id === 'tape') v = dx > 6 ? Math.min(1, (dx - 6) / (q.right - 6)) : dx < -6 ? Math.max(-1, (dx + 6) / (q.left - 6)) : 0;
+        let v = null; if (id === 'scratch') v = clamp(1 + Math.round(dx / 55), 0, 2); if (id === 'dive') v = clamp((dy - 5) / 105, 0, 1); if (id === 'wobble') v = clamp((-dy - 5) / 95, 0, 1); if (id === 'stutter') v = clamp(1 + Math.round(dx / 36), 0, 4); if (id === 'tape') v = dx > 6 ? Math.min(1, (dx - 6) / (q.right - 6)) : dx < -6 ? Math.max(-1, (dx + 6) / (q.left - 6)) : 0;
         if (v != null && v !== q.p) { q.p = v; M.fxMove(id, v); }
       },
-      up() { M.fx.held.delete(id); el.classList.remove('on'); holds.delete(id); g.classList.toggle('busy', holds.size > 0); M.fxUp(id); if (id === 'scratch') disc = 0; const o = topHold(); if (o) say(o.id, null, { keep: true, chip: '曲ぜんぶ' }); else sayEnd = performance.now() + 900; a.dirty = true; },
+      up() { M.fx.held.delete(id); el.classList.remove('on'); holds.delete(id); g.classList.toggle('busy', holds.size > 0); M.fxUp(id); if (id === 'scratch') disc = rubAt = 0; const o = topHold(); if (o) say(o.id, null, { keep: true, chip: '曲ぜんぶ' }); else sayEnd = performance.now() + 900; a.dirty = true; },
     });
     const a = anim(cv, o => { const q = holds.get(id), on = !!q || el.classList.contains('waiting'); draw(cv, id, { ...o, on, p: id === 'rise' ? M.fx.rise ? Math.min(1, M.fx.rise.n / 32) : 0 : q ? Math.abs(q.p) : 0, n: q ? q.p : 1, c: on ? '#fff' : o.c, dir, turn: id === 'scratch' ? disc : turn }); }, () => holds.has(id) || el.classList.contains('waiting'));
   }
@@ -224,16 +224,18 @@ function padsInto(g) {
 function tapButton() { const b = btn('tapin' + (M.tapMode ? ' on' : ''), `${ICON.drum}<span>打ち込み</span><i></i>`, () => { const on = !M.tapMode; if (on && !M.playing) M.play(); M.setTap(on); }); b.setAttribute('aria-pressed', M.tapMode); return b; }
 TOOL.pad = () => { const g = h('div', 'rounds pads' + (M.tapMode ? ' live' : '')); box.appendChild(g); padsInto(g); side.appendChild(tapButton()); };
 
-// ---- 四角：なぞって決める。home：曲のもとの位置（動かしたときだけ、印を出す）
+// ---- 四角：なぞって決める。home：もとの位置。動かしてある間だけ、印と ↺ を出す。なぞらずにポンと押すと、その1つだけ、もとに戻る
 function cardBox(g, id, get, set, o = {}) {
-  const el = h('div', 'cd', `<b>${SAY[id][0]}</b><em></em><canvas></canvas><span class="bar"><u></u><i></i></span>`), cv = $('canvas', el), knob = $('.bar i', el), mark = $('.bar u', el), num = $('em', el); el.dataset.card = id; g.appendChild(el);
-  const show = () => { const p = get(), q = o.home ? o.home() : null; knob.style.top = (1 - p) * 100 + '%'; num.textContent = o.num ? o.num(p) : Math.round(p * 100); mark.style.display = q == null || Math.abs(p - q) < .012 ? 'none' : ''; if (q != null) mark.style.top = (1 - q) * 100 + '%'; a.dirty = true; };
+  const el = h('div', 'cd', `<b>${SAY[id][0]}</b><em></em><canvas></canvas>${ICON.home}<span class="bar"><u></u><i></i></span>`), cv = $('canvas', el), knob = $('.bar i', el), mark = $('.bar u', el), num = $('em', el); el.dataset.card = id; g.appendChild(el);
+  const moved = () => Math.abs(get() - o.home()) >= .012, show = () => { const p = get(); knob.style.top = (1 - p) * 100 + '%'; num.textContent = o.num ? o.num(p) : Math.round(p * 100); mark.style.top = (1 - o.home()) * 100 + '%'; el.classList.toggle('moved', moved()); a.dirty = true; };
   const a = anim(cv, f => draw(cv, id, { ...f, p: get() }), () => el.classList.contains('on'), id !== 'amb'); a.show = show; show();
-  drag(el, { down() { M.remember(); el.classList.add('on'); say(id, null, { keep: true }); if (o.down) o.down(); return { p: get() }; }, move(dx, dy, st) { const v = clamp(st.p - dy / (box.clientHeight * .72), 0, 1); if (v === get()) return; set(v); show(); }, up() { el.classList.remove('on'); a.dirty = true; sayEnd = performance.now() + 1500; } });
+  drag(el, { down() { el.classList.add('on'); say(id, null, { keep: true }); if (o.down) o.down(); return { p: get(), y: null, t: performance.now() }; },
+    move(dx, dy, st) { if (st.y == null) { if (Math.hypot(dx, dy) < 5) return; st.y = clamp(dy, -5, 5); } const v = clamp(st.p - (dy - st.y) / (box.clientHeight * .72), 0, 1); if (v === get()) return; if (!st.saved) { M.remember(); st.saved = true; } set(v); show(); },
+    up(st) { if (st.y == null && performance.now() - st.t < 450 && moved()) { M.remember(); set(o.home()); show(); say(id, 'もとの値に|戻した'); } el.classList.remove('on'); a.dirty = true; sayEnd = performance.now() + 1500; } });
 }
 TOOL.mix = () => {
   const g = h('div', 'cards'), r = () => row(M.selected), put = k => v => { r()[k] = v; M.applyRow(r()); drawRow(r()); }, down = () => M.sample(r()); box.appendChild(g);
-  cardBox(g, 'vol', () => r().vol / 2, v => { r().vol = v * 2; M.applyRow(r()); drawRow(r()); }, { down }); cardBox(g, 'filter', () => r().x, put('x'), { down, num: p => p > .97 ? '全開' : Math.round(p * 100) }); cardBox(g, 'reverb', () => r().y, put('y'), { down });
+  cardBox(g, 'vol', () => r().vol / 2, v => { r().vol = v * 2; M.applyRow(r()); drawRow(r()); }, { down, home: () => .5 }); cardBox(g, 'filter', () => r().x, put('x'), { down, home: () => 1, num: p => p > .97 ? '全開' : Math.round(p * 100) }); cardBox(g, 'reverb', () => r().y, put('y'), { down, home: () => 0 });
 };
 let roomId = 0;
 TOOL.groove = () => {
@@ -388,7 +390,7 @@ askEl.addEventListener('click', e => { if (e.target === askEl) closeAsk(); }); a
 
 // ===================== 音に合わせて動かす =====================
 let stepAt = -1, barAt = -1, prev = 0, no = 0, sea = 0, drawn = false, swaying = false, geo = null; const hits = {}, bubbles = Array.from({ length: 12 }, (_, i) => [((i * 37) % 100) / 100, i / 12, 1.5 + i % 4]);
-const quiet = () => !!(M.fx.drums || M.fx.rub);
+const quiet = () => !!M.fx.drums;
 function sounds(r, st) { if (!r.on || quiet() && (isTone(r) || !INFO[r.id] && r.snd.card)) return false; if (isTone(r)) return r.notes.some(n => n.pos === st); if (r.cells[st] === '.') return false; const c = r.snd.card && !r.snd.cut && SND.cards.get(r.snd.card); return !c || !(barAt % M.everyOf(r, c, 15 / S().bpm)); }
 function onStep(was, now) {
   for (const [id, q] of rows) {
@@ -401,20 +403,21 @@ function frame(now) {
   requestAnimationFrame(frame); M.flush(); if (!M.begun || !sheet.classList.contains('hidden')) { prev = now; return; } no++; const dt = Math.min(.05, (now - prev) / 1000); prev = now;
   const p = M.here(), on = M.playing, st = p ? Math.floor(p.pos) % 16 : on ? stepAt : -1, bar = p ? p.bar : on ? barAt : -1, pos = p ? p.pos : -1, t = p ? p.bar * 4 + p.pos / 4 : 0;
   if (bar !== barAt) { barAt = bar; onBar(); } if (st !== stepAt) { const was = stepAt; stepAt = st; onStep(was, now); }
-  if (spotEnd && spotEnd < now) endSpot(); if (centerEnd > now) center(); if (no & 1 || M.fx.wob) look(on, pos, now);
+  if (spotEnd && spotEnd < now) endSpot(); if (centerEnd > now) center(); if (no & 1 || M.fx.wob || M.fx.rub) look(on, pos, now);
   const T = M.fx.tape, speed = T && T.speed != null ? T.speed : 1; if (on) turn += dt * 4.5 * speed; const hit = Math.max(0, 1 - (now - (hits[WHOLE.has(tool) ? 'kick' : M.selected] || -999)) / 240), o = { t, pos, c: glazeOf(S()), hit: on ? hit : null };
   for (const a of anims) if (a.dirty || a.hot() || on && a.live && no % 3 === 0) { a.dirty = false; a.paint(o); }
   if (tool === 'fx' && (holds.size || sea > .01 || M.fx.rise || M.fx.echo || M.fx.dive)) { drawn = true; if (no & 1) paintVeil(now, dt * 2); } else if (drawn) { drawn = false; sea = 0; const g = veil.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, veil.width, veil.height); }
   if (sayEnd && sayEnd < now) idle(); if (!sayEnd && !tipped && now - calm > 7000 && !holds.size && tool !== 'rec') tip();
 }
-// 段の見え方：キックでへこむ（サイドチェイン）、うすくなる（ドラムだけ・選んだ直後）、ゆれる（ワブル）
+// 段の見え方：キックでへこむ（サイドチェイン）、うすくなる（ドラムだけ・選んだ直後）、ゆれる（ワブル）、こすられて左右に動く（スクラッチ）
 const HOP = ['translateY(0) scale(1)', 'translateY(-1.5px) scale(1.08)', 'translateY(-3.5px) scale(1.18)'];
 function look(on, pos, now) {
   const q2 = quiet(), w = M.fx.wob, sway = w && pos >= 0 ? (Math.sin(TAU * pos / WOB[w.i]) * 4.5).toFixed(1) : ''; if (swaying !== !!w) { swaying = !!w; pic.classList.toggle('swaying', swaying); }
+  const rub = M.fx.rub && M.fx.rub.on ? (clamp(rubAt / .16, 0, 1) * 8 - 4).toFixed(1) : '';
   for (const [id, q] of rows) {
     const r = row(id); if (!r) continue; const ago = now - (hits[id] || -999), hop = !on || !r.on || ago > 150 ? 0 : ago > 75 ? 1 : 2; if (q.hop !== hop) { q.hop = hop; q.ware.style.transform = HOP[hop]; }      // うつわは、鳴ったときに2段階ではねる
     const mute = q2 && (isTone(r) || !INFO[id] && r.snd.card), s = on && r.on && S().duck > 0 && (isTone(r) || !INFO[id]) && M.strips.get(id), o = !r.on ? '' : mute ? '.16' : spotEnd && id !== M.selected ? '.25' : s ? (Math.round((.42 + .58 * s.duck.gain.value) * 20) / 20).toFixed(2) : '';
-    if (q.o !== o) { q.o = o; q.cs.style.opacity = o; q.who.style.opacity = mute ? '.3' : ''; } if (q.sway !== sway) { q.sway = sway; q.cs.style.transform = sway ? `translateY(${sway}px)` : ''; }
+    if (q.o !== o) { q.o = o; q.cs.style.opacity = o; q.who.style.opacity = mute ? '.3' : ''; } const move = rub && id === 'lead' ? `translate(${rub}px, ${sway || 0}px)` : sway ? `translateY(${sway}px)` : ''; if (q.sway !== move) { q.sway = move; q.cs.style.transform = move; }
   }
 }
 // 効果を、曲の絵の上に重ねる
@@ -447,7 +450,7 @@ Object.assign(M.ui, {
   tap(on) { if (tool === 'grow') { drawTool(); return; } $$('.tapin').forEach(b => { b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); $$('.pads', box).forEach(g => g.classList.toggle('live', on)); if (tool === 'pad') on ? note('', '曲に合わせて|たたくと、|マスに入る') : idle(); },
   flash(id, pos) { const q = rows.get(id); if (q && q.cl[pos].animate) q.cl[pos].animate({ boxShadow: ['inset 0 0 0 20px #fff', 'inset 0 0 0 0 #fff0'] }, { duration: 420, easing: 'ease-out' }); },
   fx(id, on) { const el = $(`[data-fx=${id}]`, box); if (el) el.classList.toggle('waiting', on); anims.forEach(a => { a.dirty = true; }); },
-  tell(id, v) { if (id === 'scratch') disc = TAU * v * (M.fx.side < 0 ? -1 : 1); }, rec: recUi, take: openTake,
+  tell(id, v) { if (id === 'scratch') { rubAt = v; disc = TAU * v * 1.6; } }, rec: recUi, take: openTake,
   chords() { drawChords(); drawRows(); if (tool === 'chord') markChord(); if (keys.length) paintKeys(); },
   grow(id) { $('#take').classList.add('hidden'); $('#start')?.remove(); if (id) { theme.content = glazeOf(S()); const q = rows.get(id); if (q) q.el.classList.add('born'); return; } open('fx'); note('できた！', '下の道具が、|ぜんぶ使える', { ms: 5000 }); },
 });

@@ -1,7 +1,7 @@
-# 見本の版を作る： python3 make.py <作業用フォルダ>
+# 見本の版を作る： python3 make.py <作業用フォルダ> [もとにするリポジトリの場所]
 # リポジトリの app/ と songs/ を作業用フォルダに写して、エフェクトの所だけ差しかえる（リポジトリは変えない）
 import shutil,os,re,sys
-HERE=os.path.dirname(os.path.abspath(__file__))+'/';R=os.path.abspath(HERE+'../../..')+'/';L=os.path.abspath(sys.argv[1])+'/';os.makedirs(L+'out',exist_ok=True)
+HERE=os.path.dirname(os.path.abspath(__file__))+'/';R=os.path.abspath(sys.argv[2] if len(sys.argv)>2 else HERE+'../../..')+'/';L=os.path.abspath(sys.argv[1])+'/';os.makedirs(L+'out',exist_ok=True)
 for d in('app','songs'): shutil.rmtree(L+d,ignore_errors=True); shutil.copytree(R+d,L+d)
 for f in os.listdir(HERE):
     if f.endswith(('.js','.py')) and f!='make.py': shutil.copy(HERE+f,L+f)
@@ -25,10 +25,15 @@ function setupFx() {"""),
 # ビルドアップの決まる瞬間（?rz=1 のときだけ、直した形）
 edit('engine.js',[
 ("  if (boom) { shot('K', t, 0.6, 0.6); crash(t, 0.3); }","  if (boom && RZ) { shot('K', t, 1, 0.75 * GAINS[S.song].drums); crash(t, 0.32); } else if (boom) { shot('K', t, 0.6, 0.6); crash(t, 0.3); }"),
-("every = r.release && step >= 14 ? (step === 14 ? 1 : 0.5) :","every = RZ && r.release && step >= 12 ? (step === 15 ? 99 : 0.5) : r.release && step >= 14 ? (step === 14 ? 1 : 0.5) :"),
+("every = r.release && step >= 14 ? (step === 14 ? 1 : 0.5) :","every = RZ === 2 ? (r.release && step >= 12 ? 1 : k < 12 ? 4 : k < 24 ? 2 : 1) : RZ && r.release && step >= 12 ? (step === 15 ? 99 : 0.5) : r.release && step >= 14 ? (step === 14 ? 1 : 0.5) :"),
 ("if (step % Math.max(1, every) === 0) shot('S', t, rate, vol); if (every < 1) shot('S', t + sd / 2, rate, vol * 0.8);","const sv = RZ && step % 2 ? S.sw * sd : 0; if (every < 99 && step % Math.max(1, every) === 0) shot('S', t + sv, rate, vol); if (every < 1) shot('S', t + sd / 2 + (RZ ? S.sw * sd / 2 : 0), rate, vol * 0.8);"),
-("fx.hush.gain.linearRampToValueAtTime(0, t + 0.006); }      // 決まる直前","fx.hush.gain.linearRampToValueAtTime(0, t + 0.006); }      // 決まる直前"),
-("const LAB = new URLSearchParams(location.search).get('lab') || 'now';","const LAB = new URLSearchParams(location.search).get('lab') || 'now', RZ = !!new URLSearchParams(location.search).get('rz');"),
+("if (r.release && step === 15) { fx.hush","if (r.release && step === 15 && RZ !== 2) { fx.hush"),
+# 低い音を戻すとき、フィルターの設定を一気に変えると「ボフッ」とゆがむ。通す道を2本にして、入れかえる
+("mix.connect(fx.hush).connect(fx.hp).connect(fx.sea)","fx.hpw = gainNode(0); fx.hpd = gainNode(1); mix.connect(fx.hush); fx.hush.connect(fx.hpd).connect(fx.sea); fx.hush.connect(fx.hp).connect(fx.hpw).connect(fx.sea)"),
+(".connect(fx.hpw).connect(fx.sea).connect(fx.lp).connect(fx.cut)",".connect(fx.hpw).connect(fx.sea); fx.sea.connect(fx.lp).connect(fx.cut)"),
+("    if (fx.rise) { fx.rise.release = false; openGate(t); return; }","    if (fx.rise) { fx.rise.release = false; openGate(t); return; }\n    glide(fx.hpw.gain, 1, 0.01); glide(fx.hpd.gain, 0, 0.01);"),
+("const r = fx.rise; if (!r) return; fx.rise = null; openGate(t); fx.hp.frequency.cancelScheduledValues(t); fx.hp.frequency.setValueAtTime(10, t);","const r = fx.rise; if (!r) return; fx.rise = null; openGate(t); { const a = Math.max(ctx.currentTime, t - 0.004); for (const [g, v] of [[fx.hpw.gain, 0], [fx.hpd.gain, 1]]) { g.cancelScheduledValues(a); g.setValueAtTime(1 - v, a); g.linearRampToValueAtTime(v, a + 0.004); } } if (RZ !== 2) { fx.hp.frequency.cancelScheduledValues(t); fx.hp.frequency.setValueAtTime(10, t); } else { fx.hp.frequency.cancelScheduledValues(t + 0.02); fx.hp.frequency.setValueAtTime(10, t + 0.02); }"),
+("const LAB = new URLSearchParams(location.search).get('lab') || 'now';","const LAB = new URLSearchParams(location.search).get('lab') || 'now', RZ = +(new URLSearchParams(location.search).get('rz') || 0);"),
 ])
 s=open(L+'app/ui.js',encoding='utf-8').read()
 a="const PER_SAY = {"; assert s.count(a)==1
