@@ -47,6 +47,8 @@ function songRows(id) {
   return ROWS.map(k => ({ id: k, on: true, x: 1, y: 0, vol: 1, snd: o[k], ...(k === 'lead' ? { notes: settle(read(g.lead), g.ch[0], g.fit) } : k === 'bass' ? { notes: read(g.bass) } : { cells: [...g[k]] }) }));
 }
 // 曲を替える：5段は新しい曲に。録った音に替えてある段は、音はそのままで並びだけ新しくする。足した段は残す
+// 曲にはじめから付いている足した音（kit の extra）には、何番目かを gift に書いておく。曲を替えるといっしょに消えるが、録った音に替えてあれば、自分で足した段と同じように残す
+const stays = r => !INFO[r.id] && (!r.gift || !!r.snd.card), giftOf = r => r.gift && !r.snd.card ? (kit(S.song).extra || [])[r.gift - 1] : null;
 // 曲のノリ：スウィング・サイドチェイン・アンビエンス・ハーモニー・フィルイン。1から作る曲は、ここから始まる（花火は、エフェクトのキックやスネアにだけ使う）
 const SEED = { song: 'hanabi', bpm: 120, ch: ['Am', 'F', 'C', 'G'], sw: 0, duck: 0.5, thick: 0, fill: false };
 const wideOf = g => clamp((g.room - 0.35) / 5.15 * 0.5 + g.send / 0.9 * 0.5, 0.02, 0.98);
@@ -60,13 +62,16 @@ const born = s => { s.key = newKey(); s.base = s.mine ? 0 : markOf(s); return s;
 function applySong(id) {
   const old = S && !S.mine ? S.rows : [], rows = songRows(id);                 // 1から作った曲からは、何も持ちこまない（←で戻れる）
   rows.forEach(r => { const o = old.find(x => x.id === r.id); if (o && (o.snd.card || o.snd.perc)) { r.snd = o.snd; r.vol = o.vol; r.x = o.x; r.y = o.y; } });
-  S = born({ song: id, ...origin(id, false), rows: [...rows, ...old.filter(r => !INFO[r.id])] });
+  const mine = old.filter(stays).map(({ gift, ...r }) => r), free = ['x1', 'x2', 'x3'].filter(x => !mine.some(r => r.id === x));
+  const gifts = (kit(id).extra || []).slice(0, free.length).map(([perc, cells, vol], i) => ({ id: free[i], gift: i + 1, on: true, x: 1, y: 0, vol, snd: { perc }, cells: [...cells] }));
+  S = born({ song: id, ...origin(id, false), rows: [...rows, ...mine, ...gifts] });
 }
+const loadKit = id => Promise.all([SND.loadSong(id), ...(kit(id).extra || []).map(([perc]) => SND.load({ perc }))]);
 const refresh = () => { S.rows.forEach(applyRow); ui.all(); };
 async function chooseSong(id) {
   if (id === S.song && !pending && !S.mine && !S.from) { ui.toast('いま「' + kit(id).name + '」です'); return; }
   const me = pending = { id, ready: false }; ui.top();
-  await Promise.all([SND.loadSong(id), ...S.rows.filter(r => r.snd.fx).map(r => loadSnd(r.snd, r.id, kit(id).ch))]); if (pending !== me) return;
+  await Promise.all([loadKit(id), ...S.rows.filter(r => r.snd.fx).map(r => loadSnd(r.snd, r.id, kit(id).ch))]); if (pending !== me) return;
   me.ready = true; if (!playing) commitSong(); else ui.toast('次の小節から「' + songName() + '」');
 }
 // 残した曲・つづきを開く。なくなった録音を使っている段は、曲の音に替える
@@ -78,10 +83,10 @@ async function openSong(next) {
   await loadAll(next); if (pending !== me) return; me.ready = true; if (!playing) commitSong(); else ui.toast('次の小節から「' + songName() + '」'); if (lost) ui.toast(LOST, 3000);
 }
 // なくなる段の音は、すぐ消す
-const hushExtras = () => { for (const r of S.rows) if (!INFO[r.id]) strip(r).on.gain.setTargetAtTime(0, ctx.currentTime, 0.01); };
+const hushExtras = all => { for (const r of S.rows) if (!INFO[r.id] && (all || !stays(r))) strip(r).on.gain.setTargetAtTime(0, ctx.currentTime, 0.01); };
 function commitSong() {
   const { id, next } = pending; setTap(tapMode && !S.grow && !(next && next.grow)); pending = null; for (const k in lastCard) if (lastCard[k].robo) lastCard[k].off(playing ? nextT : ctx.currentTime, 0.04);
-  remember(); endChords(); if (S.mine || next) hushExtras(); if (next) S = next; else applySong(id); if (!row(selected)) selected = 'lead'; if (S.grow) selected = GROW[S.grow - 1].id; setupSong(); refresh(); tidy();
+  remember(); endChords(); hushExtras(S.mine || next); if (next) S = next; else applySong(id); if (!row(selected)) selected = 'lead'; if (S.grow) selected = GROW[S.grow - 1].id; setupSong(); refresh(); tidy();
 }
 async function undo() {
   if (pending) { pending = null; ui.top(); ui.toast('曲の切り替えをやめました'); return; }
@@ -400,7 +405,7 @@ function carry(E, t) {
 // ---- スクラッチ：曲は止めず、メロディだけを「レコードをこすったような声」に替える。音の並びは、いまのメロディのまま ----
 const RIFF = [[0, 2, 0], [3, 1, 0], [6, 1, 2], [7, 1, 0], [10, 2, 1], [14, 1, 0]];      // メロディがからっぽのとき：[マス, 長さ, 和音の何番目の音か]
 // 声の大きさ：曲ごとに測って、曲ぜんぶより約4dB下（メロディが主役の静かな曲では、元のメロディより少し上）にそろえる
-const RUB_VOL = { carnival: 1.06, denpa: 0.94, under: 0.79, mud: 0.75, monster: 0.95, aqua: 0.8, aurora: 0.64, mist: 0.72, toy: 0.92 };
+const RUB_VOL = { carnival: 1.06, denpa: 0.94, under: 0.79, mud: 0.75, monster: 0.95, aqua: 0.8, aurora: 0.64, mist: 0.72, toy: 0.92, dub: 1.3, rain: 0.7 };
 // 1小節ぶんの、こする動き。細かさ lv：0＝1音ずつ　1＝すき間で「キュッ」と戻す　2＝音を細かく切り、すき間もぜんぶこする
 function rubEvents(bar, lv) {
   const r = row('lead'), ch = chordNow(bar), M = SND.RUB_M, ev = [], mine = r.notes.filter(n => !n.open), tri = []; for (let m = 64; m < 76; m++) if (TRI[ch].includes(m % 12)) tri.push(m);
@@ -559,7 +564,7 @@ const typeOf = (g, i) => { const v = g.types[i][1]; return g.id === 'bass' || g.
 const shapeOf = r => r.notes ? JSON.stringify(r.notes.map(n => [n.pos, n.m, n.len]).sort((a, b) => a[0] - b[0])) : r.cells.join('');
 // 録った音から、曲を始める
 function growFrom(c) {
-  const again = S.grow && !past.length; if (begun && !again) remember(); if (begun) hushExtras(); setTap(false); pending = null;
+  const again = S.grow && !past.length; if (begun && !again) remember(); if (begun) hushExtras(true); setTap(false); pending = null;
   const key = S.key; S = born({ song: SEED.song, mine: true, grow: 1, ...origin(SEED.song, true), rows: GROW.map(g => ({ id: g.id, on: true, x: 1, y: 0, vol: g.vol || 1, snd: voice(c.id, g.fx), ...(g.id === 'bass' || g.id === 'lead' ? { notes: [] } : { cells: Array(16).fill('.') }) })) }); if (again) S.key = key;
   Object.assign(row('hat'), typeOf(GROW[0], c.buffer.duration > 0.9 ? 2 : 0)); selected = 'hat'; begun = true; setupSong(); refresh();
   SND.loadSong(SEED.song); if (!playing) play(); ui.grow('hat');
@@ -624,7 +629,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { re
 window.addEventListener('pageshow', resume); window.addEventListener('blur', () => { endAll(); letGo(); }); document.addEventListener('touchend', resume, { passive: true });
 // はじめの曲は、開くたびにランダム（前回と同じ曲は続けない）。?song= で決めることもできる
 const opening = (() => { const q = new URLSearchParams(location.search).get('song'); if (KITS.some(k => k.id === q)) return q; let last = null; try { last = localStorage.getItem('mugbeat-last'); } catch (e) {} const l = KITS.filter(k => k.id !== last), id = l[Math.floor(Math.random() * l.length)].id; try { localStorage.setItem('mugbeat-last', id); } catch (e) {} return id; })();
-SND.onError = report; SND.start(); if (held) for (const q of [{ song: JSON.parse(held.s).song }, ...JSON.parse(held.s).rows.map(r => r.snd)]) if (!q.card) SND.load(q); const first = SND.loadSong(opening); applySong(opening);
+SND.onError = report; SND.start(); if (held) for (const q of [{ song: JSON.parse(held.s).song }, ...JSON.parse(held.s).rows.map(r => r.snd)]) if (!q.card) SND.load(q); const first = loadKit(opening); applySong(opening);
 // 音の部屋は、はじめのタップの中で作る（iPhoneの決まり）。1回だけ
 let awake = null;
 const wake = () => awake || (awake = (async () => {
@@ -639,7 +644,7 @@ window.MUG = {
   get S() { return S; }, get ctx() { return ctx; }, get playing() { return playing; }, get tapMode() { return tapMode; }, get pending() { return pending; }, get rec() { return rec; }, get begun() { return begun; }, get held() { return held; }, get selected() { return selected; }, set selected(v) { selected = v; },
   kit, row, isTone, isCut, isFull, nameOf, rowName, sourceOf, cardName, songName, titleOf, countOf, wrap, cutCells, plainHat, everyOf, origin, remember, applyRow, setTempo, setWide, makeRoom, undo, play, stop, here, flush, fillOn, fillOf,
   fx, fxDown, fxMove, fxUp, tapeSpeed, letGo, setSpot, startRec, stopRec, setTap, tapHit, tapKey, endKey, endAll, keysOf, keyAt, hear, sample, playHit: (r, c) => playHit(r, c, ctx.currentTime), beginChords, endChords, setChords,
-  setSound, voice, shaped, setNotes, setCells, clearRow, flipRow, dropRow, addRow, moveTo, tryCard, endTry, cardsNew, usedIn, chooseSong, store, deg, undeg, read, fit, under, nearLead, settle, touch, emptyRow, strips, outLate, resume, report,
+  setSound, giftOf, voice, shaped, setNotes, setCells, clearRow, flipRow, dropRow, addRow, moveTo, tryCard, endTry, cardsNew, usedIn, chooseSong, store, deg, undeg, read, fit, under, nearLead, settle, touch, emptyRow, strips, outLate, resume, report,
   growOf, typeOf, shapeOf, growFrom, growNext, growType, growSwap, wake, begin, goOn,
 };
 window.__m = { get S() { return S; }, get ctx() { return ctx; }, get playing() { return playing; }, get bar() { return bar; }, get slack() { return slack; }, set slack(v) { slack = v; }, get pending() { return pending; }, fx, voices, end: () => ceiling, chooseSong, strips, row, undo, growFrom };      // 確かめるときに使う入口

@@ -1,0 +1,2 @@
+// 曲ごとの音量のつりあい（測って決めた数字）
+(root => { Object.assign(root.GAINS, {"dub":{"drums":0.515,"hat":0.592,"bass":0.436,"lead":0.181},"step2":{"drums":0.575,"hat":0.438,"bass":0.346,"lead":0.146},"rain":{"drums":0.519,"hat":0.307,"bass":0.301,"lead":0.241},"candy":{"drums":0.392,"hat":0.793,"bass":0.371,"lead":0.132},"dusk":{"drums":0.542,"hat":0.559,"bass":0.474,"lead":0.141},"parade":{"drums":0.579,"hat":0.555,"bass":0.257,"lead":0.117}}); })(typeof self !== 'undefined' ? self : globalThis);

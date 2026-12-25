@@ -1,7 +1,8 @@
-// 曲ごとの音量のつりあいを測って、songs/gains.js に書き出す（使い方：node tools/gains.js）
+// 曲ごとの音量のつりあいを測って書き出す。使い方：node tools/gains.js（songs/kits.js の14曲 → songs/gains.js）／ node tools/gains.js app（app/songs.js の曲 → app/gains.js）
 const R=__dirname+'/../songs/',fs=require('fs');for(const f of ['dsp','piko','simple','kits'])require(R+f+'.js');
+const APP=process.argv[2]==='app',base=KITS.length;if(APP)require(R+'../app/songs.js');
 const {SR,Stem,loud,tilt}=DSP,{fit,under,read,strong}=SIMPLEKIT,{hitSound,toneSound,needed,range}=KITLIB,out={},V={X:1,x:.42,H:.9,h:.45,O:.8};
-for(const g of KITS){const T=Date.now(),sd=15/g.bpm,N=Math.round(64*sd*SR),lay={};let bad='';for(const r of ['kick','snare','hat'])if(g[r].length!==16)bad+=r+g[r].length;
+for(const g of APP?KITS.slice(base):KITS){const T=Date.now(),sd=15/g.bpm,N=Math.round(64*sd*SR),lay={};let bad='';for(const r of ['kick','snare','hat'])if(g[r].length!==16)bad+=r+g[r].length;
  const add=(st,x,t,v,dur=99,r=.1)=>{const i0=t*SR|0,n=Math.min(x.n,(dur+r)*SR|0);for(let i=0;i<n;i++){const e=i/SR>dur?Math.exp(-(i/SR-dur)/r*4):1,j=(i0+i)%N;st.L[j]+=x.L[i]*v*e;st.R[j]+=x.R[i]*v*e}};
  const S=c=>hitSound(g,c),hs={K:S('K'),S:S('S'),H:S('H'),O:S('O')};lay.drums=new Stem(N);lay.hat=new Stem(N);lay.bass=new Stem(N);lay.lead=new Stem(N);
  const tone={};for(const r of ['bass','lead']){tone[r]={};for(const k of needed(g,r)){const m=parseInt(k),v=k.slice?String(k).replace(/^\d+/,''):'';tone[r][k]=toneSound(g,r,m,v);if(tone[r][k].L.some(x=>!isFinite(x)))bad+='NaN'}}
@@ -13,4 +14,4 @@ for(const g of KITS){const T=Date.now(),sd=15/g.bpm,N=Math.round(64*sd*SR),lay={
  const all=10**(((g.level||-15)-loud(sum.L,sum.R))/20);let pk=0;for(const x of sum.L)pk=Math.max(pk,Math.abs(x*all));
  out[g.id]=Object.fromEntries(Object.entries(gn).map(([k,v])=>[k,+(v*all).toFixed(3)]));
  console.log(g.name.padEnd(8),Date.now()-T+'ms','peak',pk.toFixed(2),JSON.stringify(out[g.id]),'全部の音',range(g,'bass').length+range(g,'lead').length*new Set(read(g.lead).map(e=>e.v)).size,bad)}
-fs.writeFileSync(R+'gains.js','// 曲ごとの音量のつりあい（測って決めた数字）\n(root => { root.GAINS = '+JSON.stringify(out)+'; })(typeof self !== \'undefined\' ? self : globalThis);\n');
+fs.writeFileSync(APP?R+'../app/gains.js':R+'gains.js','// 曲ごとの音量のつりあい（測って決めた数字）\n(root => { '+(APP?'Object.assign(root.GAINS, '+JSON.stringify(out)+')':'root.GAINS = '+JSON.stringify(out))+'; })(typeof self !== \'undefined\' ? self : globalThis);\n');

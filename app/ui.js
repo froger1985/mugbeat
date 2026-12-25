@@ -11,7 +11,7 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;',
 const S = () => M.S;
 
 // ===================== 色 =====================
-const GLAZE = { mine: '#14327f', carnival: '#8a4a12', under: '#2c2d36', cut: '#0b5a66', mud: '#4d3a28', monster: '#47501c', piko: '#55317f', aqua: '#0d5247', aurora: '#1d5c80', mist: '#55646e', ghost: '#6d1f45', toy: '#97406a', hanabi: '#2b2673', denpa: '#1f46c4', deep: '#0b3350' }, PERC_C = '#5a6873';
+const GLAZE = { mine: '#14327f', carnival: '#8a4a12', under: '#2c2d36', cut: '#0b5a66', mud: '#4d3a28', monster: '#47501c', piko: '#55317f', aqua: '#0d5247', aurora: '#1d5c80', mist: '#55646e', ghost: '#6d1f45', toy: '#97406a', hanabi: '#2b2673', denpa: '#1f46c4', deep: '#0b3350', dub: '#2f6b3c', step2: '#a8481f', rain: '#5b6f1e', candy: '#b0397c', dusk: '#6a3d7a', parade: '#8a6400' }, PERC_C = '#5a6873';
 const glazeOf = s => GLAZE[s.mine ? 'mine' : s.song];
 // 段の色：いまの曲の音なら曲の色、ほかの曲の音ならその曲の色、録った音は紺、足したリズムの音は灰
 const colorOf = r => r.snd.song ? r.snd.song === S().song && !S().mine ? 'var(--k)' : GLAZE[r.snd.song] : r.snd.card ? GLAZE.mine : PERC_C;
@@ -235,7 +235,7 @@ function cardBox(g, id, get, set, o = {}) {
 }
 TOOL.mix = () => {
   const g = h('div', 'cards'), r = () => row(M.selected), put = k => v => { r()[k] = v; M.applyRow(r()); drawRow(r()); }, down = () => M.sample(r()); box.appendChild(g);
-  cardBox(g, 'vol', () => r().vol / 2, v => { r().vol = v * 2; M.applyRow(r()); drawRow(r()); }, { down, home: () => .5 }); cardBox(g, 'filter', () => r().x, put('x'), { down, home: () => 1, num: p => p > .97 ? '全開' : Math.round(p * 100) }); cardBox(g, 'reverb', () => r().y, put('y'), { down, home: () => 0 });
+  cardBox(g, 'vol', () => r().vol / 2, v => { r().vol = v * 2; M.applyRow(r()); drawRow(r()); }, { down, home: () => (M.giftOf(r()) || [0, 0, 1])[2] / 2 }); cardBox(g, 'filter', () => r().x, put('x'), { down, home: () => 1, num: p => p > .97 ? '全開' : Math.round(p * 100) }); cardBox(g, 'reverb', () => r().y, put('y'), { down, home: () => 0 });
 };
 let roomId = 0;
 TOOL.groove = () => {
@@ -268,7 +268,7 @@ TOOL.pattern = () => {
   const r = row(M.selected), id = r.id, tone = isTone(r), paper = h('div', 'paper'), g = h('div', 'pats'), list = [], seen = new Set(), hat = id === 'hat', keyOf = v => tone ? JSON.stringify(v.map(n => [n.pos, n.m]).sort()) : v.join('');
   if (tone) for (const k of songsFirst()) { const raw = M.read(k[id]).map(n => ({ ...n, m: M.fit(n.m, k.ch[0], S().ch[0], 'follow', true) })); list.push([k.name, M.nearLead(r) ? M.settle(raw, S().ch[0], 'near') : raw]); }
   else if (isCut(r)) CUTS.forEach(([n], i) => list.push([n, M.cutCells(r.snd, i)]));
-  else { const put = c => hat ? c.replace(/X/g, 'H').replace(/x/g, 'h') : c.replace(/[HO]/g, 'X').replace(/h/g, 'x'); for (const [n, c] of [...(INFO[id] && !S().mine ? [[M.kit(S().song).name, M.kit(S().song)[id]]] : []), ...BEATS, ...(INFO[id] ? songsFirst().map(k => [k.name, k[id]]) : [])]) { const v = put(c); if (seen.has(v) || !/[^.]/.test(v)) continue; seen.add(v); list.push([n, [...v]]); } }
+  else { const put = c => hat ? c.replace(/X/g, 'H').replace(/x/g, 'h') : c.replace(/[HO]/g, 'X').replace(/h/g, 'x'); for (const [n, c] of [...(M.giftOf(r) ? [[M.kit(S().song).name, M.giftOf(r)[1]]] : INFO[id] && !S().mine ? [[M.kit(S().song).name, M.kit(S().song)[id]]] : []), ...BEATS, ...(INFO[id] ? songsFirst().map(k => [k.name, k[id]]) : [])]) { const v = put(c); if (seen.has(v) || !/[^.]/.test(v)) continue; seen.add(v); list.push([n, [...v]]); } }
   for (const [n, v] of list) { const b = btn('pt', `${esc(n)}${isCut(r) ? `<span class="mn num">${v.map(x => `<i class="${x === '.' ? '' : 'x'}">${x === '.' ? '' : x}</i>`).join('')}</span>` : mini(tone ? noteCells(v) : v)}`, () => { tone ? M.setNotes(id, v) : M.setCells(id, v); M.sample(row(id)); note('パターン', `「${esc(n)}」に|替えた`); }); b.key0 = keyOf(v); g.appendChild(b); }
   paper.appendChild(g); box.appendChild(paper); markPattern(); reveal(g);
 };
@@ -367,7 +367,7 @@ function songSheet() {
   const n = h('div', 'nowbox', `<div><small>${from ? t ? '残したあとで、いじった曲' : '残してある曲' : 'いま作っている曲'}</small><b></b></div>`); $('b', n).textContent = M.titleOf(S()); body.appendChild(n); if (!from || t) { const b = btn('keep', '残す', askKeep); n.appendChild(b); }
   const list = (title, recs, k, menu) => { if (!recs.length) return; const g = group(title, 'saves'); recs.forEach(r => { try { g.appendChild(savedRow(r, k, menu)); } catch (e) { console.warn(e); } }); }; list(`残した曲（${kept.length}）`, kept, 'songs', keptMenu); list('自動で残った曲（新しい3つまで）', autos, 'autos', autoMenu);
   group('新しく始める', 'fresh').appendChild(btn('', '1から作る<small>音を1つ録って、曲に育てる</small>', openTake));
-  const g = group('できている曲', 'songs'); KITS.forEach(k => { const on = k.id === S().song && !S().mine && !S().from, b = btn('sg' + (on ? ' on' : ''), `${mug(GLAZE[k.id])}<b>${k.name}</b><small>${k.genre}・${k.bpm}</small>`, () => { closeSheet(); M.chooseSong(k.id); }); b.dataset.song = k.id; g.appendChild(b); });
+  const g = group('できている曲', 'songs'); KITS.forEach(k => { const on = k.id === S().song && !S().mine && !S().from, b = btn('sg' + (on ? ' on' : ''), `${mug(GLAZE[k.id])}<b>${k.name}</b><small${k.genre.length > 7 ? ' class="long"' : ''}>${k.genre}・${k.bpm}</small>`, () => { closeSheet(); M.chooseSong(k.id); }); b.dataset.song = k.id; g.appendChild(b); });
   if (!S().mine) body.appendChild(h('p', 'foot', 'できている曲に替えても、足したトラックと、録った音に替えたトラックの音は、そのまま残ります。')); sheet.classList.remove('hidden');
 }
 function savedRow(r, k, menu) {

@@ -9,7 +9,7 @@ const stereo = ([l, r]) => { const b = new AudioBuffer({ length: l.length, numbe
 const songs = new Map(), percs = new Map(), waiting = new Map();
 let worker = null, onError = () => {};
 function start() {
-  worker = new Worker('../songs/row-worker.js' + V);
+  worker = new Worker('song-worker.js' + V);
   worker.onerror = e => onError(new Error('音を作れませんでした ' + (e.message || '')));
   worker.onmessage = e => {
     const d = e.data;
