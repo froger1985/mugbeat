@@ -47,7 +47,7 @@ iPhoneのブラウザで動くWebアプリ。はじめての人にもわかる�
 - 個人の情報・秘密（APIキーなど）はコード・コミットに書かない
 - 本番版は `app/`。音のしくみ（`engine.js`・`sound.js`）と画面（`ui.js`・`pics.js`・`style.css`）に分かれている。音だけ版（`proto2/`・`proto/`）は、そのまま残しておく
 - できている曲は20曲。14曲は `songs/kits.js`（音だけ版と共用）、本番版だけの6曲は `app/songs.js`。新しい曲は `app/songs.js` に足す（音だけ版を変えないため）。足した曲の音量は `node tools/gains.js app` → `app/gains.js`。`app/songs.js`・`app/gains.js`・`app/song-worker.js` を変えたら、`app/index.html` の番号と `app/sound.js` の `V` も変える（`songs/` と同じ番号にそろえる）
-- `app/` の js・css・書体を変えたら、`app/index.html` の `?v=` の番号も変える（`robo.js`・`voice-worker.js` は `app/sound.js` の中、`fx-worklet.js` は `app/engine.js` の中、書体は `app/style.css` の中の番号も）。画面の文字に新しい漢字を足したら、書体を作り直す（`tools/fonts.py`。使い方はファイルの頭）
+- `app/` の js・css・書体を変えたら、`app/index.html` の `?v=` の番号も変える（`robo.js`・`sing.js`・`voice-worker.js` は `app/sound.js` の中、`fx-worklet.js` は `app/engine.js` の中、書体は `app/style.css` の中の番号も）。画面の文字に新しい漢字を足したら、書体を作り直す（`tools/fonts.py`。使い方はファイルの頭）
 - `app/` を変えたら、`tools/test/` の試験を通してから公開する（使い方は `tools/test/README.md`）
 - `try/` は、曲をシンプルにした試し版（`app/` の写し。2026-12-25 に保留）。もう一度やるときの手順は `try/README.md`。js・css を変えたら `try/index.html` の `?v=` も変える（`songs.js`・`song-worker.js` は `try/sound.js` の `V` も）
 - `proto/` の js・css を変えたら、`proto/index.html` の `?v=` の番号も変える（iPhoneに古い版が残って、直した所が出ないのを防ぐ）。`proto2/` も同じ（`robo.js`・`voice-worker.js` を変えたら、`sound.js` の中の `voice-worker.js?v=` も。`fx-worklet.js` を変えたら、`app.js` の中の `fx-worklet.js?v=` も）。`songs/` を変えたときは、`app/index.html`・`proto2/index.html`・`test/new.html`・`test/simple.html`・`test/songs.html` の番号と、`app/sound.js`・`proto2/sound.js` の `V`、`app/voice-worker.js` の中の `dsp.js?v=` も変える。`songs/kits.js` の音色やリズムを変えたら、曲ごとの音量も作り直す（`node tools/gains.js` → `songs/gains.js`）

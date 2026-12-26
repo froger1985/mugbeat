@@ -26,7 +26,8 @@ const SAY = {
   tone: ['音色', 'マグを選ぶと、|その音に替わる'], pattern: ['パターン', '音の並び方。|選んだあと、|マスで直せる'], chord: ['コード', '曲の気分を|決める和音。|4つで1まわり'], add: ['トラックを足す', 'マグを選ぶと、|音が1つ増える'],
 };
 const PER_SAY = { conga: '手でたたく、|細長いドラム', congah: 'コンガの、|高いほうの音', bell: '「カン」。|よく通る鐘', rim: '「カッ」。|スネアのふちを|たたく音', shaker: '「シャカシャカ」。|細かくふる楽器', tamb: '「シャン」。|明るくはじける', snap: '「パチン」。|指を鳴らす音', clap: '「パン」。|手をたたく音', tom: '「トン」。|丸い音のドラム', taiko: '「ドドン」。|重くひびく', crash: '「シャーン」。|区切りに鳴らすシンバル' };
-const VOICE = [[null, 'そのまま', '録ったままの音'], ['robo', 'ボコーダー', '声が、和音で歌う'], ['don', '低く', 'うんと低くする'], ['tan', '短く', '短く、するどくする']], CHOP = ['チョップ', '細かく切って、並べかえる'];
+const VOICE = [[null, 'そのまま', '録ったままの音'], ['robo', 'ボコーダー', '電子音の声になる'], ['sing', 'うたう', '言葉が、曲の高さで歌う'], ['don', '低く', 'うんと低くする'], ['tan', '短く', '短く、するどくする']], CHOP = ['チョップ', '細かく切って、並べかえる'];
+const singSay = id => id === 'lead' ? 'メロディの1音ごとに、|言葉が1つずつ進む' : '話した感じのまま、|高さだけ曲に合う';
 const about = r => r.id === 'hat' && S().mine ? '録った音で、|細かくきざむ' : SAY[r.id] ? SAY[r.id][1] : r.snd.perc ? PER_SAY[r.snd.perc] : r.snd.cut ? '細かく切った声。|数字が、かけらの番号' : r.snd.card ? '録った音。|ほかのトラックと|同じようにいじれる' : '';
 // 何もしていないときの、その道具の使い方
 const IDLE = {
@@ -116,7 +117,7 @@ function drawSong() {
 // 段の大きさと印を、開いている道具に合わせる
 function layout() {
   const whole = WHOLE.has(tool), best = tool === 'got' && card && !card.cut && !card.fx ? card.inst : null; pic.classList.toggle('all', whole); pic.classList.toggle('many', rows.size > 5); pic.classList.toggle('ask', asking());
-  for (const [id, q] of rows) { q.el.classList.toggle('sel', big(id)); q.el.classList.remove('born'); q.el.classList.toggle('best', id === best); q.el.classList.toggle('no', tool === 'got' && !!card && !!card.cut || tool === 'move' && (id === M.selected || !INFO[id])); $$('.edit [data-t]', q.el).forEach(b => b.classList.toggle('on', b.dataset.t === tool)); }
+  for (const [id, q] of rows) { q.el.classList.toggle('sel', big(id)); q.el.classList.remove('born'); q.el.classList.toggle('best', id === best); q.el.classList.toggle('no', tool === 'got' && !!card && (!!card.cut || card.fx === 'sing' && id === 'bass') || tool === 'move' && (id === M.selected || !INFO[id])); $$('.edit [data-t]', q.el).forEach(b => b.classList.toggle('on', b.dataset.t === tool)); }
   geo = null; drawRows(); refit(veil); centerEnd = performance.now() + 280; center();
 }
 // 選んだ段が真ん中に来るように動かす。段が大きくなりきるまで追いかける
@@ -248,13 +249,13 @@ TOOL.groove = () => {
 const same = (a, b) => a.song === b.song && a.card === b.card && a.perc === b.perc && a.c === b.c;
 const mugBtn = (color, name, on, f) => { const b = btn('mg' + (on ? ' on' : ''), `<i style="color:${color}">${ware('mug')}</i><span>${esc(name)}</span>`, () => f(b)); return b; };
 const songsFirst = () => [...KITS].sort((a, b) => (b.id === S().song) - (a.id === S().song));      // いまの曲を先頭に
-function voiceSeg(now, cut, list, f) { const g = h('div', 'seg'); for (const [k, n] of list) { const on = k === 'cut' ? cut : k === null ? !now && !cut : now === k, b = btn(on ? 'on' : '', n, () => f(k, b)); b.dataset.v = k || 'raw'; g.appendChild(b); } return g; }
+function voiceSeg(now, cut, list, f) { const g = h('div', 'seg' + (list.length > 5 ? ' six' : '')); for (const [k, n] of list) { const on = k === 'cut' ? cut : k === null ? !now && !cut : now === k, b = btn(on ? 'on' : '', n, () => f(k, b)); b.dataset.v = k || 'raw'; g.appendChild(b); } return g; }
 TOOL.tone = () => {
   const r = row(M.selected), id = r.id, tone = isTone(r), paper = h('div', 'paper'), sh = h('div', 'shelf'), c = { lead: 'lead', bass: 'bass', kick: 'K', snare: 'S', hat: 'H' }[id]; if (r.snd.card) box.classList.add('has');
-  const use = async (b, snd, name) => { b.classList.add('wait'); const ok = await M.setSound(id, snd); b.classList.remove('wait'); if (!ok || tool !== 'tone' || M.selected !== id) return; const x = sh.scrollLeft; drawTool(); $('.shelf', box).scrollLeft = x; note('音色', `${esc(name)}に替えた`); };
+  const use = async (b, snd, name) => { b.classList.add('wait'); const ok = await M.setSound(id, snd); b.classList.remove('wait'); if (!ok || tool !== 'tone' || M.selected !== id) return; const x = sh.scrollLeft; drawTool(); $('.shelf', box).scrollLeft = x; note('音色', r.snd.fx === 'sing' ? singSay(id) : `${esc(snd.fx === 'sing' ? 'そのままの音' : name)}に替えた`); };
   if (r.snd.card) {                                                             // 録った音のとき：声の変え方
-    const list = [...VOICE.slice(0, 2).map(v => [v[0], v[1]]), ...(!tone && (S().mine || M.shaped(r.snd)) ? VOICE.slice(2).map(v => [v[0], v[1]]) : []), ...(!INFO[id] ? [['cut', CHOP[0]]] : [])];
-    box.appendChild(voiceSeg(r.snd.fx || null, !!r.snd.cut, list, (k, b) => { const s = r.snd, next = k === null ? M.voice(s.card) : k === 'cut' ? M.voice(s.card, M.shaped(s) ? null : s.fx, !s.cut) : M.voice(s.card, s.fx === k ? null : k, s.cut && k === 'robo'); use(b, next, k === null ? 'そのままの音' : k === 'cut' ? CHOP[0] : VOICE.find(v => v[0] === k)[1]); }));
+    const list = [...VOICE.slice(0, id === 'bass' ? 2 : 3).map(v => [v[0], v[1]]), ...(!tone && (S().mine || M.shaped(r.snd)) ? VOICE.slice(3).map(v => [v[0], v[1]]) : []), ...(!INFO[id] ? [['cut', CHOP[0]]] : [])];
+    box.appendChild(voiceSeg(r.snd.fx || null, !!r.snd.cut, list, (k, b) => { const s = r.snd, next = k === null ? M.voice(s.card) : k === 'cut' ? M.voice(s.card, s.fx === 'robo' ? s.fx : null, !s.cut) : M.voice(s.card, s.fx === k ? null : k, s.cut && k === 'robo'); use(b, next, k === null ? 'そのままの音' : k === 'cut' ? CHOP[0] : VOICE.find(v => v[0] === k)[1]); }));
   }
   const add = (snd, name, color) => { const b = mugBtn(color, name, r.snd.card ? snd.card === r.snd.card : same(r.snd, snd), b => use(b, snd, snd.song ? `「${name}」の${tone ? nameOf(r) : '音'}` : `「${name}」`)); b.dataset.snd = snd.song || snd.card || snd.perc; sh.appendChild(b); };
   for (const k of M.cardsNew()) add(M.voice(k.id, r.snd.card ? r.snd.fx : null, r.snd.card && r.snd.cut), k.name, GLAZE.mine); if (c) for (const k of songsFirst()) add({ song: k.id, c }, k.name, GLAZE[k.id]); if (!tone) for (const n in PERC) add({ perc: n }, PERC[n], PERC_C);
@@ -317,8 +318,8 @@ TOOL.got = () => {
   if (!card) return; const c = card, g = h('div', 'gots'), w = h('div', 'wv', `<b>${esc(c.name)}${ICON.play}</b><canvas></canvas>`), how = h('div', 'how'), cv = $('canvas', w); g.append(w, how); box.appendChild(g);
   tap(w, () => M.tryCard(c)); const del = btn('del', '消す', e => { e.stopPropagation(); if (S().rows.some(r => r.snd.card === c.id)) { toast('いま使っている音は消せません'); return; } const u = M.usedIn(c.id); if (u) { toast('「' + u + '」で使っているので消せません', 2600); return; } ask('「' + c.name + '」を消す？', '消すと、もとに戻せません。', [['やめる', closeAsk], ['消す', () => { SND.drop(c.id); closeAsk(); open('cards'); toast('消しました'); }, 'red']], true); }); w.appendChild(del);
   anim(cv, o => { const g = pen(cv); if (!g) return; const H = tall(cv); g.strokeStyle = o.c; barsOf(c).forEach((v, i) => line(g, [[4 + i * 3.17, H / 2 - Math.max(.02, v) * H * .42], [4 + i * 3.17, H / 2 + Math.max(.02, v) * H * .42]], 1.9)); });
-  const put = async (b, f) => { f(); layout(); drawChords(); gotSay(); mark(); b.classList.add('wait'); await M.tryCard(c); b.classList.remove('wait'); }, mark = () => $$('button', how).forEach(b => b.classList.toggle('on', b.dataset.v === 'cut' ? !!c.cut : b.dataset.v === 'robo' ? c.fx === 'robo' : !c.fx && !c.cut));
-  for (const [v, n, s] of [['raw', VOICE[0][1], VOICE[0][2]], ['robo', VOICE[1][1], VOICE[1][2]], ['cut', ...CHOP]]) { const b = btn('', `${n}<small>${s}</small>`, () => put(b, () => { if (v === 'raw') { c.fx = null; c.cut = false; } else if (v === 'robo') c.fx = c.fx === 'robo' ? null : 'robo'; else c.cut = !c.cut; })); b.dataset.v = v; how.appendChild(b); } mark();
+  const put = async (b, f) => { f(); layout(); drawChords(); gotSay(); mark(); b.classList.add('wait'); await M.tryCard(c); b.classList.remove('wait'); mark(); layout(); }, mark = () => $$('button', how).forEach(b => b.classList.toggle('on', b.dataset.v === 'cut' ? !!c.cut : b.dataset.v === 'raw' ? !c.fx && !c.cut : c.fx === b.dataset.v));
+  for (const [v, n, s] of [['raw', VOICE[0][1], VOICE[0][2]], ['robo', VOICE[1][1], VOICE[1][2]], ['sing', VOICE[2][1], VOICE[2][2]], ['cut', ...CHOP]]) { const b = btn('', `${n}<small>${s}</small>`, () => put(b, () => { if (v === 'raw') { c.fx = null; c.cut = false; } else if (v === 'robo') c.fx = c.fx === 'robo' ? null : 'robo'; else if (v === 'sing') { c.fx = c.fx === 'sing' ? null : 'sing'; c.cut = false; } else { c.cut = !c.cut; if (c.fx === 'sing') c.fx = null; } })); b.dataset.v = v; how.appendChild(b); } mark();
 };
 // 録れた音・移す音の、行き先を選んだ
 let busy = false;
@@ -328,7 +329,7 @@ async function assign(to) {
     if (tool === 'move') { if (to === M.selected || !INFO[to === 'new' ? M.selected : to]) return; const id = await M.moveTo(M.selected, to); if (!id) return; note(nameOf(row(id)), 'に移した。|別のトラックを押すと、|そちらへ', { keep: true }); return; }
     const c = card; if (!c) return;
     if (to === 'new') { const id = await M.addRow(M.voice(c.id, c.fx, c.cut), c.cut ? M.cutCells({ card: c.id }) : [...'X...............']); if (!id) return; open('pattern'); note(c.name, 'を足した。|つぎは、並び方を選ぶ'); return; }
-    if (c.cut) { toast('チョップは、「＋」で足すトラックに入ります'); return; }
+    if (c.cut) { toast('チョップは、「＋」で足すトラックに入ります'); return; } if (c.fx === 'sing' && to === 'bass') { toast('「うたう」は、ベースのほかで使えます'); return; }
     const g = S().mine && M.growOf(to); if (!await M.setSound(to, M.voice(c.id, c.fx || (g ? g.fx : null)))) return; M.selected = to; open('pad'); note(nameOf(row(to)), `「${esc(c.name)}」の音になった`);
   } finally { busy = false; }
 }

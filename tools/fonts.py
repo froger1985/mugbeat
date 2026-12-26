@@ -19,4 +19,8 @@ os.makedirs(OUT, exist_ok=True); cut(zen('500Medium'), 'zen-500', base + kanji);
 latin = [chr(c) for c in range(0x20, 0x7f)]; cut(jost('500Medium'), 'jost-500', latin); cut(jost('600SemiBold'), 'jost-600', latin)
 for d, n in (('zen-kaku-gothic-new', 'OFL-ZenKakuGothicNew.txt'), ('jost', 'OFL-Jost.txt')): open(os.path.join(OUT, n), 'w').write(open(os.path.join(SRC, d, 'LICENSE_FONT')).read())
 # どの漢字が zen-900 に入っているかを、CSS に書く（それ以外の漢字だけ zen-900-more を読む）
-css = os.path.join(ROOT, 'app', 'style.css'); s = open(css, encoding='utf-8').read(); s, n = re.subn(r'/\*UI\*/[^;]*;', '/*UI*/ ' + ', '.join('U+%X' % ord(c) for c in kanji) + ';', s); assert n == 1; open(css, 'w', encoding='utf-8').write(s); print('漢字', len(kanji))
+for d in ('app', 'try'):      # 試し版（try/）も同じ書体を使う
+    css = os.path.join(ROOT, d, 'style.css')
+    if not os.path.exists(css): continue
+    s = open(css, encoding='utf-8').read(); s, n = re.subn(r'/\*UI\*/[^;]*;', '/*UI*/ ' + ', '.join('U+%X' % ord(c) for c in kanji) + ';', s); assert n == 1; open(css, 'w', encoding='utf-8').write(s)
+print('漢字', len(kanji))
